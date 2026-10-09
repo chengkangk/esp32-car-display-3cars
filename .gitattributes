@@ -1,0 +1,11 @@
+# Keep source text consistent across Windows and other development machines.
+* text=auto eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.pdf binary
+*.rgb565 binary
+*.bin binary
+*.carpack binary

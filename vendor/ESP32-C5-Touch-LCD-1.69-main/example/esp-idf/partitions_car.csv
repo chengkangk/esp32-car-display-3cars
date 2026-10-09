@@ -1,0 +1,7 @@
+# 16 MiB measured Flash; firmware + two independent 7 MiB material banks, no OTA.
+# Name, Type, SubType, Offset, Size, Flags
+nvs,data,nvs,0x9000,0x6000,
+phy_init,data,phy,0xf000,0x1000,
+factory,app,factory,0x10000,0x1f0000,
+frames_a,data,0x40,0x200000,0x700000,
+frames_b,data,0x40,0x900000,0x700000,

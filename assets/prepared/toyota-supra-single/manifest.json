@@ -1,0 +1,21 @@
+{
+  "purpose": "Single-frame hardware diagnostic; not the final material package format",
+  "source": "assets/source/toyota-supra/frames/start.bip.2.1.jpg",
+  "source_sha256": "e4e1426ef2c4bce05352601baeb5935deb0cead019fa1059abd4308c0179ad1e",
+  "source_size": [
+    280,
+    240
+  ],
+  "display_size": [
+    240,
+    280
+  ],
+  "prepared_size": [
+    240,
+    206
+  ],
+  "bytes": 98880,
+  "encoding": "RGB565 little-endian, row-major, no padding",
+  "sha256": "c764d98428af81774e62690d631c6683b88958a1c401047bdf8b1442f74fc83c",
+  "pillow_version": "12.3.0"
+}

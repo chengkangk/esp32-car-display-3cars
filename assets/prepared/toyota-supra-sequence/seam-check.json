@@ -1,0 +1,8 @@
+{
+  "metric": "mean RGB absolute difference per pixel (0..255)",
+  "adjacent_min": 2.342098214285714,
+  "adjacent_median": 3.132430555555556,
+  "adjacent_max": 4.21562996031746,
+  "last_to_first": 0.3880059523809523,
+  "note": "Numerical check only; visual seam acceptance remains manual"
+}

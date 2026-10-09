@@ -1,6 +1,21 @@
 # ESP32 触控汽车摆件
 
-当前阶段：微雪 ESP32-C5-Touch-LCD-1.69 的 RGB 显示、触摸坐标及单张 Toyota Supra 图片已通过用户真机观察。横屏 360 帧原型已构建和烧录，支持左右拖动、首尾循环及左右倾斜模式，正在真机验收。完整 16 MB 出厂 Flash 备份已保留。
+当前阶段：2026-10-09 用户暂停硬件项目，可能更换开发板。微雪 ESP32-C5-Touch-LCD-1.69 的 RGB 显示、触摸坐标、单张 Supra 图片，以及横屏居中和拖动方向已通过用户观察，卡顿有所改善。车身周围白点仍未解决，左右倾斜模式尚未验收；当前代码为诊断原型。完整 16 MB 出厂 Flash 备份保留在本地。
+
+## 从 GitHub 获取
+
+仓库：https://github.com/chengkangk/esp32-c5-car 。保留原有 README 提交历史，源码、360 张原始 JPEG、素材工具、依赖锁文件和测试记录纳入 Git。
+
+构建目录、下载的组件、Flash 备份、固件二进制、重复压缩包、生成的 `frames.carpack` 和视频诊断图不上传；这些文件在本机保留。克隆后先用 `tools/build_frame_pack.py` 生成素材包，再按 [横屏原型说明](docs/car-rotation.md) 构建和烧录。素材工具依赖见 `tools/requirements-assets.txt`。README 下方的工具链绝对路径和 COM3 是本机配置，其他电脑需按实际安装位置调整。
+
+日常修改后，在仓库根目录执行；提交前先核对 `git status` 和暂存内容：
+
+```powershell
+git add .
+git diff --cached --stat
+git commit -m "说明这次修改"
+git push
+```
 
 ## 打开工程
 
@@ -28,7 +43,7 @@ idf.py -B 'E:\project\esp32-car-display\build' -p COM3 monitor
 
 当前代码启用横屏原型：280×240 显示黑底红色 Toyota Supra，默认左右拖动切换视角；长按约 1 秒打开设置，选择 Tilt 后静置约 2 秒，再左右倾斜。素材包约 4.12 MB，保留原始尺寸，详情见 [素材检查说明](docs/toyota-supra-assets.md)。若烧录校验已通过但画面没有出现，只按一下 RST（不按 BOOT）启动。
 
-此前 RGB 示例每秒切换红、绿、蓝，已通过用户观察及日志验证；固件产物保留在 `artifacts/rgb-test-2026-10-09/`。触摸测试已通过用户观察，并捕获按下、移动、松开日志，操作见 [触摸测试说明](docs/touch-test.md)，固件保留在 `artifacts/touch-test-2026-10-09/`。单张汽车图片固件保留在 `artifacts/car-image-2026-10-09/`。用 `Ctrl+]` 退出日志监视器。
+此前 RGB 示例每秒切换红、绿、蓝，已通过用户观察及日志验证；固件产物在本机保留于 `artifacts/rgb-test-2026-10-09/`。触摸测试已通过用户观察，并捕获按下、移动、松开日志，操作见 [触摸测试说明](docs/touch-test.md)，本机固件位于 `artifacts/touch-test-2026-10-09/`。单张汽车图片固件在本机位于 `artifacts/car-image-2026-10-09/`。Git 仓库只保存这些固件的参数和摘要记录。用 `Ctrl+]` 退出日志监视器。
 
 如果烧录提示串口占用，退出已有串口监视器再执行。若提示连接失败，先检查实际 COM 号、数据线和供电；仍失败时，按住 BOOT，按一下 RST，松开 BOOT，检查下载模式下的端口再重试。不要使用 `erase-flash`。
 
@@ -81,4 +96,4 @@ Set-Location 'E:\project\esp32-car-display'
 & 'C:\Espressif\tools\python\v6.0.2\venv\Scripts\python.exe' -m esptool --chip esp32c5 --port COM3 --stub-version 1 --before default-reset --after hard-reset write-flash 0x0 .\backups\factory-flash-2026-10-09.bin
 ```
 
-官方另提供恢复镜像，保留在 `vendor/ESP32-C5-Touch-LCD-1.69-main/firmware/`；该镜像与实际设备备份前缀不同，不能当作本次设备的原样备份。
+官方另提供恢复镜像，在本机保留于 `vendor/ESP32-C5-Touch-LCD-1.69-main/firmware/`，未上传 Git；该镜像与实际设备备份前缀不同，不能当作本次设备的原样备份。

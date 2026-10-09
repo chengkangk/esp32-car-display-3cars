@@ -1,0 +1,24 @@
+backups/
+waveshare-official-main.zip
+**/build/
+**/build-c5/
+**/managed_components/
+**/sdkconfig.old
+**/__pycache__/
+tools/esptool-5.5.0/
+tools/video-runtime/
+
+# Local archives and recovery firmware; retain these on the development PC.
+/Toyota-supra.rar
+/vendor/ESP32-C5-Touch-LCD-1.69-main/firmware/*.bin
+/artifacts/**/*.bin
+
+# Generated material packs and video-inspection output.
+/assets/prepared/toyota-supra-sequence/frames.carpack
+/assets/source/toyota-supra/*.mp4
+/docs/reference-video-frames/
+
+# Local credentials and private configuration.
+.env
+.env.*
+!.env.example

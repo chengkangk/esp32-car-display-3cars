@@ -1,0 +1,4 @@
+# Versions used to inspect/build the material and analyze device snapshots.
+Pillow==12.3.0
+numpy==2.3.5
+pyserial==3.5

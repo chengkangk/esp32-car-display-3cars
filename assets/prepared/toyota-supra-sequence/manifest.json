@@ -1,0 +1,14 @@
+{
+  "frame_count": 360,
+  "width": 280,
+  "height": 240,
+  "bytes": 4115998,
+  "version": 1,
+  "bank_capacity_bytes": 7340032,
+  "quality": 92,
+  "subsampling": "4:2:0",
+  "max_frame_bytes": 13031,
+  "min_frame_bytes": 8148,
+  "sha256": "5bfcf76ac247e211a536cd3bb3b0cb8aa4d58df656f790bc8b5e7099e4537274",
+  "header_crc32": "c5228fff"
+}
