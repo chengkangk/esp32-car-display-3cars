@@ -427,6 +427,10 @@ esp_err_t bsp_display_new(const bsp_display_cfg_t *cfg, esp_lcd_panel_handle_t *
 
 esp_err_t bsp_touch_new(const bsp_display_cfg_t *cfg, esp_lcd_touch_handle_t *ret_touch)
 {
+    /* LVGL rotates native touch coordinates according to display rotation.
+       SPI panel MADCTL already rotates pixels, but touch must not be rotated
+       once here and then a second time by LVGL. */
+    const bool lvgl_rotates_touch = cfg->rotation != ESP_LV_ADAPTER_ROTATE_0;
     /* Initilize I2C */
     BSP_ERROR_CHECK_RETURN_ERR(bsp_i2c_init());
 
@@ -449,10 +453,10 @@ esp_err_t bsp_touch_new(const bsp_display_cfg_t *cfg, esp_lcd_touch_handle_t *re
             .interrupt = 0,
         },
         .flags = {
-            .swap_xy = cfg->touch_flags.swap_xy,
+            .swap_xy = lvgl_rotates_touch ? false : cfg->touch_flags.swap_xy,
             /* esp_lcd_touch mirrors BEFORE swapping, unlike panel MADCTL. */
-            .mirror_x = cfg->touch_flags.swap_xy ? cfg->touch_flags.mirror_y : cfg->touch_flags.mirror_x,
-            .mirror_y = cfg->touch_flags.swap_xy ? cfg->touch_flags.mirror_x : cfg->touch_flags.mirror_y,
+            .mirror_x = lvgl_rotates_touch ? false : (cfg->touch_flags.swap_xy ? cfg->touch_flags.mirror_y : cfg->touch_flags.mirror_x),
+            .mirror_y = lvgl_rotates_touch ? false : (cfg->touch_flags.swap_xy ? cfg->touch_flags.mirror_x : cfg->touch_flags.mirror_y),
         },
     };
     esp_lcd_panel_io_handle_t tp_io_handle = NULL;
@@ -461,6 +465,9 @@ esp_err_t bsp_touch_new(const bsp_display_cfg_t *cfg, esp_lcd_touch_handle_t *re
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(i2c_handle, &tp_io_config, &tp_io_handle), TAG, "");
     return esp_lcd_touch_new_i2c_cst816s(tp_io_handle, &tp_cfg, ret_touch);
 }
+
+esp_lcd_panel_handle_t bsp_display_get_panel_handle(void) { return panel_handle; }
+esp_lcd_panel_io_handle_t bsp_display_get_panel_io_handle(void) { return io_handle; }
 
 static lv_display_t *bsp_display_lcd_init(const bsp_display_cfg_t *cfg)
 {

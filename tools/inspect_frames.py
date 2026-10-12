@@ -1,31 +1,27 @@
-"""Measure Toyota Supra source frames without changing the originals."""
+"""Measure the selected source frames without changing the originals."""
 
 import hashlib
 import json
-import re
 from collections import Counter
 from pathlib import Path
 
 from PIL import Image
+from material_config import load_material, ordered_frames
 
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    source = root / "assets/source/toyota-supra/frames"
-    files = list(source.glob("*.jpg"))
-    if not files:
-        raise SystemExit("No source frames found")
+    material = load_material()
+    source = material["source"]
+    files = ordered_frames(material)
     records = []
-    for file in files:
-        match = re.fullmatch(r"start\.bip\.2\.(\d+)\.jpg", file.name)
-        if match is None:
-            raise SystemExit(f"Unrecognized frame name: {file.name}")
+    for index, file in files:
         with Image.open(file) as image:
             width, height = image.size
             mode, format_name = image.mode, image.format
             image.verify()
         records.append({
-            "index": int(match.group(1)), "filename": file.name,
+            "index": index, "filename": file.name,
             "bytes": file.stat().st_size, "width": width, "height": height,
             "mode": mode, "format": format_name,
         })
@@ -35,8 +31,10 @@ def main():
         raise SystemExit("Duplicate frame indices")
     report = {
         "source": str(source.relative_to(root)).replace("\\", "/"),
-        "archive_bytes": (root / "Toyota-supra.rar").stat().st_size,
-        "archive_sha256": hashlib.sha256((root / "Toyota-supra.rar").read_bytes()).hexdigest(),
+        "material_id": material["id"],
+        "archive": material["archive"].relative_to(root).as_posix(),
+        "archive_bytes": material["archive"].stat().st_size if material["archive"].exists() else None,
+        "archive_sha256": hashlib.sha256(material["archive"].read_bytes()).hexdigest() if material["archive"].exists() else None,
         "frame_count": len(records), "total_frame_bytes": sum(record["bytes"] for record in records),
         "min_index": min(indices), "max_index": max(indices),
         "missing_indices": sorted(set(range(min(indices), max(indices) + 1)) - set(indices)),
@@ -45,7 +43,7 @@ def main():
         "modes": dict(Counter(record["mode"] for record in records)),
         "frames": records,
     }
-    output = root / "assets/source/toyota-supra/inspection.json"
+    output = source / "inspection.json"
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: value for key, value in report.items() if key != "frames"}, indent=2))
 

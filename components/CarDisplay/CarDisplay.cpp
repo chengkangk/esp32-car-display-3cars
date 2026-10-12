@@ -1,0 +1,784 @@
+#include "CarDisplay.hpp"
+#include "CarPack.hpp"
+#include "CarViewControl.hpp"
+#include "CarFrameCache.hpp"
+#include "ScreenPower.hpp"
+#include <algorithm>
+#include <new>
+#include <cmath>
+#include "bsp/esp-bsp.h"
+#include "qmi8658.h"
+#include "esp_heap_caps.h"
+#include "esp_jpeg_dec.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "systems/phone/esp_brookesia_phone.hpp"
+#include "freertos/task.h"
+extern "C" esp_err_t bsp_car_set_landscape_gap(bool landscape);
+extern "C" int bsp_car_get_awake_brightness(void);
+extern const lv_image_dsc_t car_launcher_icon;
+
+namespace esp_brookesia::apps {
+namespace {
+constexpr size_t JPEG_CAPACITY = 65536;
+constexpr size_t PIXEL_CAPACITY = 2 * 1024 * 1024;
+constexpr float TILT_DEADZONE_DEG = 2.0f;
+constexpr float TILT_DEGREES_PER_CYCLE = 270.0f;
+const char *TAG = "car_app";
+const char *benchmarkName(unsigned mode) {
+    return mode == 1 ? "RAM_RGB565" : mode == 3 ? "SD_JPEG_REVERSE" :
+           mode == 4 ? "SD_CACHE_BOUNCE" : "SD_JPEG";
+}
+}
+
+CarDisplay *CarDisplay::requestInstance()
+{
+    static CarDisplay *instance = new (std::nothrow) CarDisplay();
+    return instance;
+}
+CarDisplay::CarDisplay() : App(
+    systems::base::App::Config::SIMPLE_CONSTRUCTOR("Car Display", &car_launcher_icon, true),
+    [] { auto config = App::Config::SIMPLE_CONSTRUCTOR(nullptr, false, false);
+         config.flags.enable_navigation_gesture = false; return config; }()) {}
+
+bool CarDisplay::init()
+{
+    if (!_signal) _signal = xSemaphoreCreateBinary();
+    if (!_recycled) _recycled = xQueueCreate(3, sizeof(Frame *));
+    return _signal != nullptr && _recycled != nullptr;
+}
+bool CarDisplay::deinit()
+{
+    if (!close()) return false;
+    if (_signal) { vSemaphoreDelete(_signal); _signal = nullptr; }
+    if (_recycled) { vQueueDelete(_recycled); _recycled = nullptr; }
+    return true;
+}
+bool CarDisplay::run()
+{
+    if (!_stopped.load() || _root || !init()) return false;
+    ESP_LOGI(TAG, "Entering SD car app; default Touch; strip landscape, tap controls, no autoplay");
+    _stop.store(false); _paused.store(false); _count.store(0);
+    _requested.store(0); _epoch.fetch_add(1);
+    _latest_requested.store(0); _previous_request = UINT32_MAX; _prefetch_direction.store(1);
+    _tilt.store(false); _motion_error.store(ESP_OK);
+    _selected = 0; _front = 0; _dragging = false; _drag_pixels = 0;
+    _ui_was_gated = false;
+    _cycle_tick = lv_tick_get();
+    _stats_tick = _cycle_tick; _displayed = 0;
+    car_perf_snapshot(&_perf_previous);
+    while (xSemaphoreTake(_signal, 0) == pdTRUE) {}
+
+    lv_display_t *display = lv_display_get_default();
+    _previous_rotation = lv_display_get_rotation(display);
+    lv_display_set_rotation(display, LV_DISPLAY_ROTATION_270);
+    ESP_ERROR_CHECK(bsp_car_set_landscape_gap(true));
+    const int width = lv_display_get_horizontal_resolution(display);
+    const int height = lv_display_get_vertical_resolution(display);
+    // LVGL rotates each flush strip; the physical panel keeps its factory scan.
+    _root = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(_root);
+    lv_obj_set_size(_root, width, height);
+    lv_obj_center(_root);
+    lv_obj_set_style_bg_color(_root, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(_root, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(_root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(_root, LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_add_event_cb(_root, touchCallback, LV_EVENT_ALL, this);
+    for (auto &image : _image) {
+        image = lv_image_create(_root);
+        lv_obj_center(image);
+        lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_add_flag(_image[1], LV_OBJ_FLAG_HIDDEN);
+    _status = lv_label_create(_root);
+    lv_obj_set_width(_status, width - 30);
+    lv_obj_set_style_text_align(_status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(_status, lv_color_white(), 0);
+    lv_label_set_text(_status, "Checking car material...");
+    lv_obj_center(_status);
+    createControls(width, height);
+    showControls(false);
+    _timer = lv_timer_create(timerCallback, 16, this);
+
+    _stopped.store(false);
+    if (xTaskCreatePinnedToCore(workerTask, "car_decode", 12 * 1024, this, 3, nullptr, 1) != pdPASS) {
+        _stopped.store(true);
+        lv_label_set_text(_status, "Not enough memory to start car viewer");
+    }
+    _motion_stopped.store(false);
+    if (xTaskCreate(motionTask, "car_motion", 6144, this, 2, nullptr) != pdPASS) {
+        _motion_stopped.store(true);
+        _motion_error.store(ESP_ERR_NO_MEM);
+    }
+    return true;
+}
+bool CarDisplay::back() { return notifyCoreClosed(); }
+bool CarDisplay::pause()
+{
+    _paused.store(true);
+    if (_timer) lv_timer_pause(_timer);
+    return true;
+}
+bool CarDisplay::resume()
+{
+    _cycle_tick = lv_tick_get();
+    _paused.store(false);
+    if (_timer) lv_timer_resume(_timer);
+    requestFrame(_selected);
+    return true;
+}
+bool CarDisplay::close()
+{
+    _stop.store(true);
+    if (_signal) xSemaphoreGive(_signal);
+    const TickType_t started = xTaskGetTickCount();
+    while (!_stopped.load() || !_motion_stopped.load()) {
+        if (xTaskGetTickCount() - started >= pdMS_TO_TICKS(3000)) {
+            ESP_LOGE(TAG, "Worker close timed out; retaining owned resources");
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    releaseUi();
+    lv_display_set_rotation(lv_display_get_default(), _previous_rotation);
+    ESP_ERROR_CHECK(bsp_car_set_landscape_gap(false));
+    freeFrame(_pending.exchange(nullptr));
+    Frame *recycled = nullptr;
+    while (_recycled && xQueueReceive(_recycled, &recycled, 0) == pdTRUE) {
+        recycled->owner = nullptr; recycled->references.store(1); freeFrame(recycled);
+    }
+    _count.store(0);
+    ESP_LOGI(TAG, "Car app closed; worker and image buffers released");
+    return true;
+}
+void CarDisplay::releaseUi()
+{
+    _benchmark.store(0);
+    if (_timer) { lv_timer_delete(_timer); _timer = nullptr; }
+    if (_root && lv_obj_is_valid(_root)) lv_obj_delete(_root);
+    _root = _status = _overlay = _motion_button = _touch_button = nullptr;
+    _brightness_slider = _brightness_label = nullptr;
+    _controls_visible.store(false);
+    for (int i = 0; i < 2; ++i) {
+        _image[i] = nullptr;
+        if (_shown[i]) lv_image_cache_drop(&_shown[i]->image);
+        freeFrame(_shown[i]); _shown[i] = nullptr;
+    }
+    for (auto &frame : _ram) {
+        if (frame) lv_image_cache_drop(&frame->image);
+        freeFrame(frame); frame = nullptr;
+    }
+}
+void CarDisplay::freeFrame(Frame *frame)
+{
+    if (!frame) return;
+    if (frame->references.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+    if (frame->owner && xQueueSend(frame->owner->_recycled, &frame, 0) == pdTRUE) return;
+    heap_caps_free(frame->pixels);
+    delete frame;
+}
+void CarDisplay::workerTask(void *context)
+{
+    auto *app = static_cast<CarDisplay *>(context);
+    app->workerLoop();
+    app->_stopped.store(true, std::memory_order_release);
+    vTaskDelete(nullptr);
+}
+
+void CarDisplay::motionTask(void *context)
+{
+    auto *app = static_cast<CarDisplay *>(context);
+    app->motionLoop();
+    app->_motion_stopped.store(true);
+    vTaskDelete(nullptr);
+}
+void CarDisplay::motionLoop()
+{
+    qmi8658_dev_t imu = {};
+    bool active = false;
+    uint32_t session = UINT32_MAX, samples = 0;
+    float neutral = 0, bias = 0, filtered = 0;
+    int64_t previous = esp_timer_get_time(), report = previous;
+    while (!_stop.load()) {
+        vTaskDelay(pdMS_TO_TICKS(16));
+        if (!_tilt.load() || _paused.load() || screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load()) {
+            if (active) { qmi8658_enable_sensors(&imu, QMI8658_DISABLE_ALL); active = false; }
+            continue;
+        }
+        esp_err_t result = ESP_OK;
+        if (!imu.dev_handle) {
+            auto bus = bsp_i2c_get_handle();
+            uint8_t address = 0;
+            if (bus) for (uint8_t candidate : {QMI8658_ADDRESS_HIGH, QMI8658_ADDRESS_LOW}) {
+                if (i2c_master_probe(bus, candidate, 100) == ESP_OK) { address = candidate; break; }
+            }
+            result = address ? qmi8658_init(&imu, bus, address) : ESP_ERR_NOT_FOUND;
+            if (result == ESP_OK) result = qmi8658_enable_sensors(&imu, QMI8658_DISABLE_ALL);
+            if (result == ESP_OK) result = qmi8658_set_accel_range(&imu, QMI8658_ACCEL_RANGE_8G);
+            if (result == ESP_OK) result = qmi8658_set_accel_odr(&imu, QMI8658_ACCEL_ODR_62_5HZ);
+            if (result == ESP_OK) result = qmi8658_set_gyro_range(&imu, QMI8658_GYRO_RANGE_512DPS);
+            if (result == ESP_OK) result = qmi8658_set_gyro_odr(&imu, QMI8658_GYRO_ODR_62_5HZ);
+            qmi8658_set_accel_unit_mps2(&imu, true);
+            qmi8658_set_gyro_unit_dps(&imu, true);
+            if (result == ESP_OK) ESP_LOGI(TAG, "QMI8658 ready at 0x%02x; accel + gyro 62.5 Hz", address);
+        }
+        if (result == ESP_OK && !active) {
+            result = qmi8658_enable_sensors(&imu, QMI8658_ENABLE_ACCEL | QMI8658_ENABLE_GYRO);
+            if (result == ESP_OK) {
+                active = true; session = UINT32_MAX;
+                _tilt_anchor.store(_tilt_request.load());
+            }
+        }
+        float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+        if (result == ESP_OK) result = qmi8658_read_accel(&imu, &ax, &ay, &az);
+        if (result == ESP_OK) result = qmi8658_read_gyro(&imu, &gx, &gy, &gz);
+        if (result != ESP_OK) {
+            _motion_error.store(result); _tilt.store(false);
+            if (imu.dev_handle) {
+                qmi8658_enable_sensors(&imu, QMI8658_DISABLE_ALL);
+                i2c_master_bus_rm_device(imu.dev_handle);
+                imu = {}; active = false;
+            }
+            continue;
+        }
+        float angle = std::atan2(-ax, std::sqrt(ay * ay + az * az)) * 57.2957795f;
+        int64_t now = esp_timer_get_time();
+        if (session != _tilt_session.load()) {
+            session = _tilt_session.load(); samples = 0; neutral = bias = 0;
+        }
+        if (samples < 16) {
+            neutral += angle; bias += gy; ++samples; previous = now;
+            if (samples == 16) {
+                neutral /= 16; bias /= 16; filtered = neutral;
+                ESP_LOGI(TAG, "Tilt calibrated: neutral %.2f deg, gyro bias %.2f dps", neutral, bias);
+            }
+            continue;
+        }
+        float dt = std::min((now - previous) / 1000000.0f, 0.1f);
+        previous = now;
+        filtered = 0.96f * (filtered + (gy - bias) * dt) + 0.04f * angle;
+        float relative = filtered - neutral;
+        // Continuous dead zone avoids a jump when leaving the neutral region.
+        const float controlled = std::copysign(
+            std::max(std::fabs(relative) - TILT_DEADZONE_DEG, 0.0f), relative);
+        int64_t count = _count.load();
+        if (count) {
+            int64_t index = static_cast<int64_t>(_tilt_anchor.load()) -
+                std::lround(controlled * count / TILT_DEGREES_PER_CYCLE);
+            _tilt_request.store((index % count + count) % count);
+        }
+        if (now - report > 2000000) {
+            ESP_LOGI(TAG, "Tilt angle %.2f deg; frame %lu", relative, static_cast<unsigned long>(_tilt_request.load()));
+            report = now;
+        }
+    }
+    if (imu.dev_handle) {
+        qmi8658_enable_sensors(&imu, QMI8658_DISABLE_ALL);
+        i2c_master_bus_rm_device(imu.dev_handle);
+    }
+}
+void CarDisplay::workerLoop()
+{
+    CarPack pack;
+    esp_err_t result = pack.open(_stop);
+    uint8_t *input = nullptr;
+    if (result == ESP_OK) {
+        input = static_cast<uint8_t *>(heap_caps_malloc(JPEG_CAPACITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!input) result = ESP_ERR_NO_MEM;
+    }
+    if (result != ESP_OK) {
+        auto *frame = new (std::nothrow) Frame();
+        if (frame) {
+            frame->error = result; frame->epoch = _epoch.load();
+            freeFrame(_pending.exchange(frame));
+        }
+        return;
+    }
+    _count.store(pack.count());
+    ESP_LOGI(TAG, "Material ready: %lu frames, %lux%lu", static_cast<unsigned long>(pack.count()),
+             static_cast<unsigned long>(pack.width()), static_cast<unsigned long>(pack.height()));
+    CarFrameCache<Frame *, 8> cache;
+    uint32_t cache_epoch = UINT32_MAX, blocked_prefetch = UINT32_MAX;
+    auto clear_cache = [&]() { while (Frame *cached = cache.pop()) freeFrame(cached); };
+    jpeg_dec_handle_t decoder = nullptr;
+    jpeg_dec_config_t config = DEFAULT_JPEG_DEC_CONFIG();
+    config.output_type = JPEG_PIXEL_FORMAT_RGB565_LE;
+    if (jpeg_dec_open(&config, &decoder) != JPEG_ERR_OK) {
+        heap_caps_free(input); return;
+    }
+    int64_t stats_started = esp_timer_get_time(), read_us = 0, decode_us = 0;
+    uint32_t decoded = 0;
+    while (!_stop.load()) {
+        const uint32_t epoch = _epoch.load();
+        const unsigned mode = _benchmark.load();
+        const bool cache_enabled = mode == 0 || mode == 4;
+        if (cache_epoch != epoch) {
+            clear_cache(); cache_epoch = epoch; blocked_prefetch = UINT32_MAX;
+        }
+        if (_paused.load() || screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load() || _benchmark.load() == 1) {
+            xSemaphoreTake(_signal, pdMS_TO_TICKS(100));
+            continue;
+        }
+        uint32_t index = _requested.exchange(UINT32_MAX);
+        bool prefetch = false;
+        const uint32_t target = _latest_requested.load();
+        const int direction = _prefetch_direction.load();
+        if (index >= pack.count() && cache_enabled && target != blocked_prefetch && cache.peek(target)) {
+            // Only a small neighborhood: two ahead, one behind. A new target
+            // wins before the next speculative decode; no FIFO of old gestures.
+            for (int step : {direction, direction * 2, -direction}) {
+                const uint32_t candidate = car_neighbor(target, step, pack.count());
+                if (mode == 4 && (candidate + pack.count() - _bench_cache_base.load()) % pack.count() >= 8) continue;
+                if (!cache.peek(candidate)) { index = candidate; prefetch = true; break; }
+            }
+        }
+        if (index >= pack.count()) {
+            xSemaphoreTake(_signal, pdMS_TO_TICKS(100));
+            continue;
+        }
+        if (cache_enabled && !prefetch) {
+            if (Frame *cached = cache.find(index)) {
+                car_perf_cache(true);
+                cached->references.fetch_add(1); // pending owns a distinct reference
+                freeFrame(_pending.exchange(cached));
+                continue;
+            }
+            car_perf_cache(false);
+        }
+        if (prefetch && !car_prefetch_admit(heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                                          pack.width() * pack.height() * 2)) {
+            xSemaphoreTake(_signal, pdMS_TO_TICKS(100)); continue;
+        }
+        Frame *frame = nullptr;
+        if (xQueueReceive(_recycled, &frame, 0) != pdTRUE) frame = new (std::nothrow) Frame();
+        if (!frame) { xSemaphoreTake(_signal, pdMS_TO_TICKS(100)); continue; }
+        frame->references.store(1);
+        frame->owner = this;
+        frame->error = ESP_OK;
+        frame->epoch = epoch;
+        frame->index = index;
+        int64_t started = esp_timer_get_time();
+        size_t input_bytes = 0;
+        frame->error = pack.readFrame(index, input, JPEG_CAPACITY, input_bytes);
+        car_perf_read(esp_timer_get_time() - started, frame->error == ESP_OK);
+        read_us += esp_timer_get_time() - started;
+        if (prefetch && (_stop.load() || _paused.load() || epoch != _epoch.load() ||
+            screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load() ||
+            (_latest_requested.load() != target && _latest_requested.load() != index) ||
+            _prefetch_direction.load() != direction)) {
+            car_perf_prefetch(true); freeFrame(frame); continue;
+        }
+        started = esp_timer_get_time();
+        jpeg_dec_io_t io = {};
+        io.inbuf = input; io.inbuf_len = static_cast<int>(input_bytes);
+        jpeg_dec_header_info_t info = {};
+        int output_bytes = 0;
+        if (frame->error == ESP_OK && (jpeg_dec_parse_header(decoder, &io, &info) != JPEG_ERR_OK ||
+            jpeg_dec_get_outbuf_len(decoder, &output_bytes) != JPEG_ERR_OK || output_bytes <= 0 ||
+            static_cast<size_t>(output_bytes) > PIXEL_CAPACITY ||
+            info.width != pack.width() || info.height != pack.height())) frame->error = ESP_ERR_INVALID_SIZE;
+        if (frame->error == ESP_OK) {
+            if (frame->capacity < static_cast<size_t>(output_bytes)) {
+                heap_caps_free(frame->pixels);
+                frame->pixels = static_cast<uint8_t *>(heap_caps_aligned_alloc(
+                    16, output_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                frame->capacity = frame->pixels ? output_bytes : 0;
+            }
+            if (!frame->pixels) frame->error = ESP_ERR_NO_MEM;
+        }
+        if (frame->error == ESP_OK) {
+            io.outbuf = frame->pixels;
+            if (jpeg_dec_process(decoder, &io) != JPEG_ERR_OK) frame->error = ESP_FAIL;
+            frame->image.header.magic = LV_IMAGE_HEADER_MAGIC;
+            frame->image.header.cf = LV_COLOR_FORMAT_RGB565;
+            frame->image.header.w = info.width; frame->image.header.h = info.height;
+            frame->image.header.stride = info.width * 2;
+            frame->image.data_size = output_bytes;
+            frame->image.data = frame->pixels;
+        }
+        car_perf_jpeg(esp_timer_get_time() - started, frame->error == ESP_OK);
+        decode_us += esp_timer_get_time() - started;
+        ++decoded;
+        int64_t stats_now = esp_timer_get_time();
+        if (stats_now - stats_started >= 5000000) {
+            ESP_LOGI(TAG, "Decode stats: %lu frames/%.2fs; SD %.2fms, JPEG %.2fms per frame",
+                     static_cast<unsigned long>(decoded), (stats_now - stats_started) / 1000000.0,
+                     read_us / (1000.0 * decoded), decode_us / (1000.0 * decoded));
+            stats_started = stats_now; read_us = decode_us = 0; decoded = 0;
+        }
+        if (_stop.load() || _paused.load() || epoch != _epoch.load() || screen_power_is_off() ||
+            screen_power_menu_is_open() || _controls_visible.load()) {
+            freeFrame(frame); continue;
+        }
+        if (prefetch) {
+            if (frame->error != ESP_OK) {
+                blocked_prefetch = target; freeFrame(frame); continue;
+            }
+            car_perf_prefetch(false);
+        }
+        if (cache_enabled && frame->error == ESP_OK && car_cache_admit(heap_caps_get_free_size(MALLOC_CAP_SPIRAM))) {
+            frame->references.fetch_add(1); // cache's reference
+            freeFrame(cache.insert(index, frame));
+        }
+        if (prefetch) {
+            uint32_t waiting = index;
+            if (_requested.compare_exchange_strong(waiting, UINT32_MAX)) {
+                car_perf_cache(false); // demand arrived during speculative decode
+            } else { freeFrame(frame); continue; }
+        }
+        // Keep demand progress even during continuous movement. If the latest
+        // target is already cached, prefer that view over an obsolete decode.
+        if (cache_enabled && _latest_requested.load() != index) {
+            if (Frame *latest = cache.find(_latest_requested.load())) {
+                latest->references.fetch_add(1); freeFrame(frame); frame = latest;
+            }
+        }
+        freeFrame(_pending.exchange(frame));
+    }
+    clear_cache();
+    jpeg_dec_close(decoder);
+    heap_caps_free(input);
+}
+void CarDisplay::requestFrame(uint32_t index)
+{
+    const uint32_t count = _count.load();
+    _prefetch_direction.store(car_request_direction(_previous_request, index, count, _prefetch_direction.load()));
+    _previous_request = index;
+    _latest_requested.store(index);
+    _requested.store(index);
+    if (_signal) xSemaphoreGive(_signal);
+}
+void CarDisplay::timerCallback(lv_timer_t *timer)
+{
+    static_cast<CarDisplay *>(lv_timer_get_user_data(timer))->tick();
+}
+void CarDisplay::tick()
+{
+    if (screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load()) {
+        _ui_was_gated = true;
+        if (_benchmark.load()) endBenchmark();
+        return;
+    }
+    // A demand decode may have been discarded while gated. On resume, submit
+    // the current view again even if no new drag/motion sample has arrived.
+    if (_ui_was_gated) { _ui_was_gated = false; requestFrame(_selected); }
+    const uint32_t now = lv_tick_get();
+    if (_benchmark.load()) {
+        if (now - _bench_start >= 17000) { endBenchmark(true); return; }
+        if (now - _bench_start >= 1000 && !_bench_report) {
+            car_perf_measure_begin(&_perf_start);
+            _perf_previous = _perf_start; _bench_report = now;
+            _bench_measure_start = now;
+            ESP_LOGI(TAG, "PERF BEGIN mode=%s warmup=1000ms measurement=16000ms",
+                     benchmarkName(_benchmark.load()));
+        }
+        if (_bench_report && now - _bench_report >= 5000)
+            reportPerformance(benchmarkName(_benchmark.load()));
+        if (_benchmark.load() == 1) {
+            car_perf_stats_t stats; car_perf_snapshot(&stats);
+            if (!_bench_presented || stats.frames > _bench_completed) {
+                _bench_completed = stats.frames; _bench_presented = true; _front ^= 1;
+                lv_obj_add_flag(_status, LV_OBJ_FLAG_HIDDEN);
+                lv_image_set_src(_image[0], &_ram[_front]->image);
+                lv_obj_center(_image[0]); lv_obj_invalidate(_image[0]);
+            }
+            return;
+        }
+    }
+    Frame *frame = _pending.exchange(nullptr);
+    if (frame) {
+        if (frame->epoch != _epoch.load()) freeFrame(frame);
+        else if (frame->error != ESP_OK) {
+            ESP_LOGE(TAG, "Material/decode error: %s", esp_err_to_name(frame->error));
+            lv_label_set_text_fmt(_status, "SD car material unavailable (%s)\n/cars/frames.carpack\nUse Home to return",
+                                 esp_err_to_name(frame->error));
+            lv_obj_remove_flag(_status, LV_OBJ_FLAG_HIDDEN);
+            freeFrame(frame);
+            _tilt.store(false); updateModeControls();
+        } else {
+            lv_obj_add_flag(_status, LV_OBJ_FLAG_HIDDEN);
+            const uint8_t next = 0;
+            // Drop LVGL's reference before releasing the old RGB buffer. No
+            // worker ever touches LVGL objects or a displayed frame.
+            lv_image_set_src(_image[next], nullptr);
+            if (_shown[next]) lv_image_cache_drop(&_shown[next]->image);
+            freeFrame(_shown[next]);
+            _shown[next] = frame;
+            lv_image_set_src(_image[next], &frame->image);
+            lv_obj_center(_image[next]);
+            _front = next; _fade_tick = now;
+            ++_displayed;
+            if (_benchmark.load() >= 2) {
+                if (_benchmark.load() == 4) {
+                    _bench_cache_offset = (frame->index + _count.load() - _bench_cache_base.load()) % _count.load();
+                    if (_bench_cache_offset == 7) _bench_cache_step = -1;
+                    else if (!_bench_cache_offset) _bench_cache_step = 1;
+                    _bench_cache_offset = static_cast<uint32_t>(static_cast<int>(_bench_cache_offset) + _bench_cache_step);
+                    _selected = (_bench_cache_base.load() + _bench_cache_offset) % _count.load();
+                } else _selected = _benchmark.load() == 3 ?
+                    (frame->index + _count.load() - 1) % _count.load() : (frame->index + 1) % _count.load();
+                requestFrame(_selected);
+            }
+        }
+    }
+    if (now - _stats_tick >= 5000) {
+        if (!_benchmark.load()) {
+            _bench_report = _stats_tick;
+            reportPerformance("INTERACTIVE");
+        }
+        ESP_LOGI(TAG, "Display stats: %lu frames/%lums; frame %lu",
+                 static_cast<unsigned long>(_displayed), static_cast<unsigned long>(now - _stats_tick),
+                 static_cast<unsigned long>(_shown[0] ? _shown[0]->index : 0));
+        _stats_tick = now; _displayed = 0;
+    }
+    esp_err_t motion_error = _motion_error.exchange(ESP_OK);
+    if (motion_error != ESP_OK) {
+        _tilt.store(false);
+        updateModeControls();
+        lv_label_set_text_fmt(_status, "QMI8658 unavailable (%s)\nTouch / Home still available", esp_err_to_name(motion_error));
+        lv_obj_remove_flag(_status, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (_tilt.load() && _count.load()) {
+        const uint32_t index = _tilt_request.load();
+        if (index != _selected) { _selected = index; requestFrame(index); }
+    }
+}
+void CarDisplay::homeCallback(lv_event_t *event)
+{
+    static_cast<CarDisplay *>(lv_event_get_user_data(event))->notifyCoreClosed();
+}
+void CarDisplay::createControls(int width, int height)
+{
+    _overlay = lv_obj_create(_root);
+    lv_obj_remove_style_all(_overlay);
+    lv_obj_set_size(_overlay, width, height);
+    lv_obj_center(_overlay);
+    lv_obj_set_style_bg_color(_overlay, lv_color_hex(0x141f30), 0);
+    lv_obj_set_style_bg_opa(_overlay, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(_overlay, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *panel = lv_obj_create(_overlay);
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_size(panel, width, height);
+    lv_obj_center(panel);
+    lv_obj_set_style_bg_color(panel, lv_color_hex(0x141f30), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(panel, lv_color_hex(0xeaf5ff), 0);
+    lv_obj_set_style_text_font(panel, &lv_font_montserrat_18, 0);
+    lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *heading = lv_label_create(panel);
+    lv_label_set_text(heading, "Settings");
+    lv_obj_set_style_text_font(heading, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(heading, lv_color_hex(0xbbeeff), 0);
+    lv_obj_set_pos(heading, 24, 28);
+
+    lv_obj_t *dismiss = lv_button_create(panel);
+    lv_obj_remove_style_all(dismiss);
+    lv_obj_set_size(dismiss, 56, 56);
+    lv_obj_align(dismiss, LV_ALIGN_TOP_RIGHT, -16, 14);
+    lv_obj_set_ext_click_area(dismiss, 8);
+    lv_obj_set_style_radius(dismiss, 28, 0);
+    lv_obj_set_style_bg_color(dismiss, lv_color_hex(0x25364d), 0);
+    lv_obj_set_style_bg_opa(dismiss, LV_OPA_COVER, 0);
+    lv_obj_t *close_label = lv_label_create(dismiss);
+    lv_label_set_text(close_label, LV_SYMBOL_CLOSE);
+    lv_obj_set_style_text_font(close_label, &lv_font_montserrat_24, 0);
+    lv_obj_remove_flag(close_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(close_label);
+    lv_obj_add_event_cb(dismiss, dismissCallback, LV_EVENT_CLICKED, this);
+
+    const int card_width = width - 48;
+    lv_obj_t *brightness = lv_obj_create(panel);
+    lv_obj_remove_style_all(brightness);
+    lv_obj_set_size(brightness, card_width, 104);
+    lv_obj_set_pos(brightness, 24, 96);
+    lv_obj_set_style_radius(brightness, 16, 0);
+    lv_obj_set_style_bg_color(brightness, lv_color_hex(0x253d64), 0);
+    lv_obj_set_style_bg_opa(brightness, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(brightness, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *sun = lv_obj_create(brightness);
+    lv_obj_remove_style_all(sun);
+    lv_obj_remove_flag(sun, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(sun, 10, 10);
+    lv_obj_set_pos(sun, 19, 39);
+    lv_obj_set_style_radius(sun, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(sun, lv_color_hex(0xc8f5ff), 0);
+    lv_obj_set_style_bg_opa(sun, LV_OPA_COVER, 0);
+    static const lv_point_precise_t rays[8][2] = {
+        {{24, 28}, {24, 33}}, {{24, 55}, {24, 60}},
+        {{8, 44}, {13, 44}}, {{35, 44}, {40, 44}},
+        {{12, 32}, {16, 36}}, {{32, 52}, {36, 56}},
+        {{12, 56}, {16, 52}}, {{32, 36}, {36, 32}},
+    };
+    for (const auto &points : rays) {
+        lv_obj_t *ray = lv_line_create(brightness);
+        lv_line_set_points(ray, points, 2);
+        lv_obj_set_style_line_width(ray, 2, 0);
+        lv_obj_set_style_line_color(ray, lv_color_hex(0xc8f5ff), 0);
+        lv_obj_set_style_line_rounded(ray, true, 0);
+    }
+    lv_obj_t *brightness_title = lv_label_create(brightness);
+    lv_label_set_text(brightness_title, "Brightness");
+    lv_obj_set_pos(brightness_title, 54, 20);
+    _brightness_label = lv_label_create(brightness);
+    lv_obj_set_style_text_font(_brightness_label, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(_brightness_label, lv_color_hex(0xbbeeff), 0);
+    lv_obj_align(_brightness_label, LV_ALIGN_TOP_RIGHT, -18, 22);
+
+    _brightness_slider = lv_slider_create(brightness);
+    lv_obj_set_size(_brightness_slider, card_width - 80, 8);
+    lv_obj_set_pos(_brightness_slider, 56, 72);
+    lv_slider_set_range(_brightness_slider, 10, 100);
+    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(0x5275af), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(_brightness_slider, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(0xb5f3ff), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(0xecfcff), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(_brightness_slider, 5, LV_PART_KNOB);
+    lv_obj_add_event_cb(_brightness_slider, brightnessCallback, LV_EVENT_VALUE_CHANGED, this);
+    lv_obj_add_event_cb(_brightness_slider, brightnessCallback, LV_EVENT_RELEASED, this);
+
+    lv_obj_t *choices = lv_obj_create(panel);
+    lv_obj_remove_style_all(choices);
+    lv_obj_set_size(choices, card_width, 80);
+    lv_obj_set_pos(choices, 24, height - 124);
+    lv_obj_set_style_radius(choices, 16, 0);
+    lv_obj_set_style_bg_color(choices, lv_color_hex(0x253d64), 0);
+    lv_obj_set_style_bg_opa(choices, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(choices, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    const char *names[] = {LV_SYMBOL_REFRESH " Motion", "Touch", LV_SYMBOL_HOME " Home"};
+    const int button_width = (card_width - 8) / 3;
+    for (int i = 0; i < 3; ++i) {
+        lv_obj_t *button = lv_button_create(choices);
+        lv_obj_remove_style_all(button);
+        lv_obj_set_size(button, button_width, 72);
+        lv_obj_set_pos(button, 4 + i * button_width, 4);
+        lv_obj_set_style_radius(button, 12, 0);
+        lv_obj_set_style_bg_color(button, lv_color_hex(0x253d64), 0);
+        lv_obj_set_style_bg_color(button, lv_color_hex(0x608bf6), LV_STATE_CHECKED);
+        lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(button, lv_color_hex(0xc6dbfc), 0);
+        lv_obj_set_style_text_color(button, lv_color_white(), LV_STATE_CHECKED);
+        lv_obj_remove_flag(button, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_t *label = lv_label_create(button);
+        lv_label_set_text(label, names[i]);
+        lv_obj_center(label);
+        if (i == 0) _motion_button = button;
+        if (i == 1) _touch_button = button;
+        lv_obj_add_event_cb(button, i == 2 ? homeCallback : modeCallback, LV_EVENT_CLICKED, this);
+    }
+}
+void CarDisplay::showControls(bool visible)
+{
+    _controls_visible.store(visible);
+    if (!_overlay) return;
+    if (visible) {
+        const int value = std::clamp(bsp_car_get_awake_brightness(), 10, 100);
+        lv_slider_set_value(_brightness_slider, value, LV_ANIM_OFF);
+        lv_label_set_text_fmt(_brightness_label, "%d%%", value);
+        updateModeControls();
+        lv_obj_remove_flag(_overlay, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(_overlay, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+void CarDisplay::updateModeControls()
+{
+    if (!_motion_button || !_touch_button) return;
+    if (_tilt.load()) {
+        lv_obj_add_state(_motion_button, LV_STATE_CHECKED);
+        lv_obj_remove_state(_touch_button, LV_STATE_CHECKED);
+    } else {
+        lv_obj_remove_state(_motion_button, LV_STATE_CHECKED);
+        lv_obj_add_state(_touch_button, LV_STATE_CHECKED);
+    }
+}
+void CarDisplay::dismissCallback(lv_event_t *event)
+{
+    static_cast<CarDisplay *>(lv_event_get_user_data(event))->showControls(false);
+}
+void CarDisplay::brightnessCallback(lv_event_t *event)
+{
+    auto *app = static_cast<CarDisplay *>(lv_event_get_user_data(event));
+    const int value = lv_slider_get_value(app->_brightness_slider);
+    if (lv_event_get_code(event) == LV_EVENT_RELEASED) {
+        ESP_LOGI(TAG, "Brightness selected: %d%%", bsp_car_get_awake_brightness());
+        return;
+    }
+    const esp_err_t result = bsp_display_brightness_set(value);
+    if (result == ESP_OK) lv_label_set_text_fmt(app->_brightness_label, "%d%%", value);
+    else {
+        ESP_LOGE(TAG, "Brightness change failed: %s", esp_err_to_name(result));
+        const int previous = bsp_car_get_awake_brightness();
+        lv_slider_set_value(app->_brightness_slider, previous, LV_ANIM_OFF);
+        lv_label_set_text_fmt(app->_brightness_label, "%d%%", previous);
+    }
+}
+void CarDisplay::modeCallback(lv_event_t *event)
+{
+    auto *app = static_cast<CarDisplay *>(lv_event_get_user_data(event));
+    app->selectMotion(lv_event_get_target(event) == app->_motion_button);
+    app->showControls(false);
+}
+void CarDisplay::selectMotion(bool motion)
+{
+    if (_tilt.load() != motion) {
+        _epoch.fetch_add(1);
+        _tilt_anchor.store(_selected);
+        _tilt_request.store(_selected);
+        _tilt_session.fetch_add(1);
+        _tilt.store(motion);
+        requestFrame(_selected);
+        ESP_LOGI(TAG, "Mode changed: %s", motion ? "Motion" : "Touch");
+    }
+    updateModeControls();
+}
+void CarDisplay::touchCallback(lv_event_t *event)
+{
+    auto *app = static_cast<CarDisplay *>(lv_event_get_user_data(event));
+    const lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (code == LV_EVENT_RELEASED && app->_dragging && !app->_gesture_moved)
+            app->showControls(!app->_controls_visible.load());
+        app->_dragging = false;
+        return;
+    }
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING) return;
+    lv_indev_t *input = lv_indev_active();
+    if (!input) return;
+    lv_point_t point; lv_indev_get_point(input, &point);
+    if (code == LV_EVENT_PRESSED) {
+        if (app->_benchmark.load()) app->endBenchmark();
+        app->_dragging = true; app->_gesture_moved = false;
+        app->_last_x = app->_press_x = point.x; app->_press_y = point.y;
+        app->_drag_pixels = 0;
+        return;
+    }
+    if (!app->_dragging) return;
+    if (!app->_gesture_moved) {
+        if (std::abs(point.x - app->_press_x) < 8 && std::abs(point.y - app->_press_y) < 8) return;
+        app->_gesture_moved = true;
+        app->showControls(false);
+        // A tap reveals controls without leaving Tilt. Only an actual drag
+        // switches modes; invalidate once so continuous movement cannot starve frames.
+        app->selectMotion(false);
+    }
+    if (!app->_count.load()) return;
+    app->_drag_pixels += point.x - app->_last_x;
+    app->_last_x = point.x;
+    const int32_t frames = app->_drag_pixels / 2;
+    if (!frames) return;
+    app->_drag_pixels %= 2;
+    app->_tilt.store(false);
+    const int64_t count = app->_count.load();
+    app->_selected = car_frame_step(app->_selected, frames, count);
+    app->requestFrame(app->_selected);
+}
+}
+
+namespace esp_brookesia::apps {
+#include "CarBenchmark.inc"
+}

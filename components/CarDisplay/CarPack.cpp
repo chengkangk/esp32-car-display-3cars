@@ -1,0 +1,161 @@
+#include "CarPack.hpp"
+#include <cstring>
+#include <unistd.h>
+#include "esp_rom_crc.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "bsp/esp-bsp.h"
+#include "CarReadPlan.hpp"
+
+namespace {
+struct Header {
+    char magic[8];
+    uint32_t version, count, width, height, total, table_crc, payload_crc, header_crc;
+    uint8_t reserved[24];
+};
+static_assert(sizeof(Header) == 64);
+constexpr size_t MAX_JPEG_BYTES = 65536;
+constexpr uint32_t MAX_PACK_BYTES = 64 * 1024 * 1024;
+constexpr size_t READ_BUFFER_BYTES = 8192;
+}
+
+std::atomic<bool> CarPack::installing{false};
+
+void CarPack::close()
+{
+    if (_file) { fclose(_file); _file = nullptr; }
+    heap_caps_free(_read_buffer); _read_buffer = nullptr;
+    _sector_size = 0; _file_position = UINT32_MAX;
+    storage_service_release(&_lease);
+    std::vector<Entry>().swap(_entries);
+    _capacity = _count = _width = _height = 0;
+}
+
+esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length)
+{
+    if (offset > _capacity || length > _capacity - offset) return ESP_ERR_INVALID_SIZE;
+    if (!_file || !buffer) return ESP_ERR_INVALID_ARG;
+    const int descriptor = fileno(_file);
+    if (!_read_buffer) {
+        if (_file_position != offset && ::lseek(descriptor, offset, SEEK_SET) < 0) {
+            _file_position = UINT32_MAX; return ESP_FAIL;
+        }
+        if (::read(descriptor, buffer, length) != static_cast<ssize_t>(length)) {
+            _file_position = UINT32_MAX; return ESP_FAIL;
+        }
+        _file_position = offset + length;
+        return ESP_OK;
+    }
+    auto *destination = static_cast<uint8_t *>(buffer);
+    while (length) {
+        const auto plan = car_read_plan(offset, length, _capacity, _sector_size, READ_BUFFER_BYTES);
+        if (!plan.read_bytes) return ESP_ERR_INVALID_SIZE;
+        if (_file_position != plan.start && ::lseek(descriptor, plan.start, SEEK_SET) < 0) {
+            _file_position = UINT32_MAX; return ESP_FAIL;
+        }
+        if (::read(descriptor, _read_buffer, plan.read_bytes) != static_cast<ssize_t>(plan.read_bytes)) {
+            _file_position = UINT32_MAX; return ESP_FAIL;
+        }
+        _file_position = plan.start + plan.read_bytes;
+        memcpy(destination, _read_buffer + plan.skip, plan.copy_bytes);
+        destination += plan.copy_bytes; offset += plan.copy_bytes; length -= plan.copy_bytes;
+    }
+    return ESP_OK;
+}
+
+esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool verify_payload)
+{
+    close();
+    if (!verify_payload && installing.load()) return ESP_ERR_INVALID_STATE;
+    esp_err_t result = storage_service_acquire(&_lease);
+    if (result != ESP_OK) return result;
+    _file = fopen(path, "rb");
+    if (!_file && !verify_payload) {
+        // Recover the previous validated pack if power failed between the two
+        // FAT renames. Do not use an unverified .part file.
+        _file = fopen("/sdcard/cars/frames.previous", "rb");
+    }
+    if (!_file) { close(); return ESP_ERR_NOT_FOUND; }
+    // Only seek/tell/close use FILE; payload goes straight through VFS read so
+    // stdio never breaks an 8 KiB transfer into smaller prefetch operations.
+    setvbuf(_file, nullptr, _IONBF, 0);
+    if (fseek(_file, 0, SEEK_END) != 0) { close(); return ESP_FAIL; }
+    const long size = ftell(_file);
+    if (size < 64 || size > MAX_PACK_BYTES) { close(); return ESP_ERR_INVALID_SIZE; }
+    _capacity = static_cast<uint32_t>(size);
+    _sector_size = bsp_sdcard ? bsp_sdcard->csd.sector_size : 0;
+    if (_sector_size && _sector_size <= READ_BUFFER_BYTES && READ_BUFFER_BYTES % _sector_size == 0) {
+        _read_buffer = static_cast<uint8_t *>(heap_caps_aligned_alloc(
+            64, READ_BUFFER_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    }
+    ESP_LOGI("car_pack", "Reader: sector=%lu staging=%u fastseek_config=%d",
+             static_cast<unsigned long>(_sector_size), _read_buffer ? 8192 : 0,
+#ifdef CONFIG_FATFS_USE_FASTSEEK
+             1
+#else
+             0
+#endif
+    );
+    Header header = {};
+    result = read(0, &header, sizeof(header));
+    if (result != ESP_OK) { close(); return result; }
+    const uint32_t header_crc = header.header_crc;
+    header.header_crc = 0;
+    if (memcmp(header.magic, "CARPK01\0", 8) || header.version != 1 ||
+        esp_rom_crc32_le(0, reinterpret_cast<const uint8_t *>(&header), sizeof(header)) != header_crc ||
+        !header.count || header.count > 4096 || !header.width || !header.height ||
+        header.width > 448 || header.height > 368) {
+        close(); return ESP_ERR_INVALID_ARG;
+    }
+    const uint32_t table_bytes = header.count * sizeof(Entry);
+    const uint32_t payload_start = sizeof(header) + table_bytes;
+    if (header.total > _capacity || header.total > MAX_PACK_BYTES || payload_start > header.total ||
+        header.total != _capacity) { close(); return ESP_ERR_INVALID_SIZE; }
+    _entries.resize(header.count);
+    result = read(sizeof(header), _entries.data(), table_bytes);
+    if (result != ESP_OK) { close(); return result; }
+    if (esp_rom_crc32_le(0, reinterpret_cast<const uint8_t *>(_entries.data()), table_bytes) !=
+        header.table_crc) { close(); return ESP_ERR_INVALID_CRC; }
+    uint32_t previous_end = payload_start;
+    for (uint32_t i = 0; i < header.count; ++i) {
+        const Entry &entry = _entries[i];
+        if (entry.index != i || entry.offset < previous_end || entry.offset > header.total ||
+            entry.size < 4 || entry.size > MAX_JPEG_BYTES || entry.size > header.total - entry.offset) {
+            close(); return ESP_ERR_INVALID_SIZE;
+        }
+        previous_end = entry.offset + entry.size;
+    }
+    // Validate the whole transfer on the worker, with bounded I/O and an exit
+    // check between blocks; the LVGL thread never scans megabytes of material.
+    uint8_t scratch[4096];
+    uint32_t crc = 0;
+    for (uint32_t offset = payload_start; verify_payload && offset < header.total;) {
+        if (cancel.load()) { close(); return ESP_ERR_INVALID_STATE; }
+        size_t amount = header.total - offset;
+        if (amount > sizeof(scratch)) amount = sizeof(scratch);
+        result = read(offset, scratch, amount);
+        if (result != ESP_OK) { close(); return result; }
+        crc = esp_rom_crc32_le(crc, scratch, amount);
+        offset += amount;
+        if ((offset - payload_start) % 65536 == 0) vTaskDelay(1);
+    }
+    if (verify_payload && crc != header.payload_crc) { close(); return ESP_ERR_INVALID_CRC; }
+    _count = header.count; _width = header.width; _height = header.height;
+    ESP_LOGI("car_pack", "SD material: %s; %lu bytes, %lu frames", path,
+             static_cast<unsigned long>(_capacity), static_cast<unsigned long>(_count));
+    return ESP_OK;
+}
+
+esp_err_t CarPack::readFrame(uint32_t index, uint8_t *buffer, size_t capacity, size_t &length)
+{
+    if (!buffer || index >= _count) return ESP_ERR_INVALID_ARG;
+    const Entry &entry = _entries[index];
+    if (entry.size > capacity) return ESP_ERR_INVALID_SIZE;
+    esp_err_t result = read(entry.offset, buffer, entry.size);
+    if (result != ESP_OK) return result;
+    if (esp_rom_crc32_le(0, buffer, entry.size) != entry.crc) return ESP_ERR_INVALID_CRC;
+    length = entry.size;
+    return ESP_OK;
+}

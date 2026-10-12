@@ -3,9 +3,9 @@
 import struct
 import unittest
 import zlib
-from pathlib import Path
 
 from build_frame_pack import HEADER, ENTRY, validate_pack, BANK_BYTES
+from material_config import load_material, ordered_frames
 
 
 def repair_checksums(data):
@@ -22,42 +22,50 @@ def repair_checksums(data):
 class PackChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.valid = (Path(__file__).resolve().parents[1] / "assets/prepared/toyota-supra-sequence/frames.carpack").read_bytes()
+        material = load_material()
+        cls.valid = (material["output"] / "frames.carpack").read_bytes()
+        cls.width = material.get("target_width", 280)
+        cls.height = material.get("target_height", 240)
+        cls.capacity = material.get("pack_capacity_bytes", BANK_BYTES)
+        cls.count = len(ordered_frames(material))
 
     def test_complete_sequence(self):
-        result = validate_pack(self.valid)
-        self.assertEqual((result["frame_count"], result["width"], result["height"]), (360, 280, 240))
+        result = self.validate(self.valid)
+        self.assertEqual((result["frame_count"], result["width"], result["height"]), (self.count, self.width, self.height))
+
+    def validate(self, data):
+        return validate_pack(data, self.capacity, self.width, self.height)
 
     def test_truncated_transfers(self):
         for cut in (1, 63, 100, len(self.valid) - 1):
             with self.subTest(cut=cut), self.assertRaises(ValueError):
-                validate_pack(self.valid[:cut])
+                self.validate(self.valid[:cut])
 
     def test_corruption_in_header_table_and_image(self):
         for offset in (8, 65, len(self.valid) - 20):
             data = bytearray(self.valid)
             data[offset] ^= 1
             with self.subTest(offset=offset), self.assertRaises(ValueError):
-                validate_pack(data)
+                self.validate(data)
 
     def test_out_of_bounds_or_overlapping_entries(self):
         for offset, size in ((0xfffffff0, 200), (0, 100), (6000, 65537)):
             data = bytearray(self.valid)
             struct.pack_into("<II", data, HEADER.size, offset, size)
             with self.subTest(offset=offset, size=size), self.assertRaises(ValueError):
-                validate_pack(repair_checksums(data))
+                self.validate(repair_checksums(data))
 
     def test_wrong_order_even_with_valid_checksums(self):
         data = bytearray(self.valid)
         struct.pack_into("<I", data, HEADER.size + 12, 42)
         with self.assertRaises(ValueError):
-            validate_pack(repair_checksums(data))
+            self.validate(repair_checksums(data))
 
     def test_oversize_declared_pack(self):
         data = bytearray(self.valid)
-        struct.pack_into("<I", data, 24, BANK_BYTES + 1)
+        struct.pack_into("<I", data, 24, self.capacity + 1)
         with self.assertRaises(ValueError):
-            validate_pack(repair_checksums(data))
+            self.validate(repair_checksums(data))
 
 
 if __name__ == "__main__":

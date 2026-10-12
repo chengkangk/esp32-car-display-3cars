@@ -1,0 +1,13 @@
+{
+  "id": "animations-720",
+  "display_name": "Animations.rar 白色 MPV 720 帧",
+  "archive": "Animations.rar",
+  "source": "assets/source/animations-720/frames",
+  "filename_pattern": "start\\.bip\\.2\\.(\\d+)\\.jpg",
+  "frame_order": "reverse_keep_first",
+  "output": "assets/prepared/animations-720",
+  "target_width": 448,
+  "target_height": 368,
+  "pack_capacity_bytes": 67108864,
+  "preserve_jpeg": true
+}

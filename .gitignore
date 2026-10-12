@@ -2,6 +2,11 @@ backups/
 waveshare-official-main.zip
 **/build/
 **/build-c5/
+**/build-s3/
+**/build-s3-app/
+/vendor/ESP32-S3-Touch-AMOLED-1.8/
+/tools/esp-idf-v5.5.5/
+/tools/idf55-runtime/
 **/managed_components/
 **/sdkconfig.old
 **/__pycache__/
@@ -9,12 +14,20 @@ tools/esptool-5.5.0/
 tools/video-runtime/
 
 # Local archives and recovery firmware; retain these on the development PC.
+/artifacts/
 /Toyota-supra.rar
+/2.rar
+/Animations.rar
+/assets/source/material-2/
+/assets/source/animations-720/
+/assets/prepared/animations-720/frames.carpack
 /vendor/ESP32-C5-Touch-LCD-1.69-main/firmware/*.bin
 /artifacts/**/*.bin
+/artifacts/s3-car-app-*/frames.carpack
 
 # Generated material packs and video-inspection output.
 /assets/prepared/toyota-supra-sequence/frames.carpack
+/assets/prepared/material-2-sequence/frames.carpack
 /assets/source/toyota-supra/*.mp4
 /docs/reference-video-frames/
 

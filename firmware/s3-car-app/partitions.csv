@@ -1,0 +1,11 @@
+# SD-less test: reserve 1.5 MiB from the unused end of the factory app slot.
+# All manufacturer data/resource partition addresses remain unchanged.
+# Name, Type, SubType, Offset, Size, Flags
+nvsfactory, data, nvs, 0x9000, 200K,
+nvs, data, nvs, 0x3b000, 840K,
+otadata, data, ota, 0x10d000, 8K,
+phy_init, data, phy, 0x10f000, 4K,
+model, data, spiffs, 0x110000, 960K,
+factory, app, factory, 0x200000, 0x680000,
+car_frames, data, 0x40, 0x880000, 0x180000,
+storage, data, spiffs, 0xa00000, 6M,

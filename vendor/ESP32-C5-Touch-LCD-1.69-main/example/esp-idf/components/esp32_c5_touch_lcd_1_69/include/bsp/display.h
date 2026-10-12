@@ -90,6 +90,10 @@ extern "C" {
  */
 esp_err_t bsp_display_new(const bsp_display_cfg_t *cfg, esp_lcd_panel_handle_t *ret_panel, esp_lcd_panel_io_handle_t *ret_io);
 
+/* Borrow initialized handles; callers must hold bsp_display_lock while drawing. */
+esp_lcd_panel_handle_t bsp_display_get_panel_handle(void);
+esp_lcd_panel_io_handle_t bsp_display_get_panel_io_handle(void);
+
 /**
  * @brief Configure LVGL partial buffer mode before starting display
  *
