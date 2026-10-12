@@ -63,6 +63,7 @@ bool CarDisplay::run()
     _latest_requested.store(0); _previous_request = UINT32_MAX; _prefetch_direction.store(1);
     _tilt.store(false); _motion_error.store(ESP_OK);
     _selected = 0; _front = 0; _dragging = false; _drag_pixels = 0;
+    _inertia.cancel();
     _ui_was_gated = false;
     _cycle_tick = lv_tick_get();
     _stats_tick = _cycle_tick; _displayed = 0;
@@ -117,6 +118,7 @@ bool CarDisplay::run()
 bool CarDisplay::back() { return notifyCoreClosed(); }
 bool CarDisplay::pause()
 {
+    _inertia.cancel(); _dragging = false;
     _paused.store(true);
     if (_timer) lv_timer_pause(_timer);
     return true;
@@ -131,6 +133,7 @@ bool CarDisplay::resume()
 }
 bool CarDisplay::close()
 {
+    _inertia.cancel(); _dragging = false;
     _stop.store(true);
     if (_signal) xSemaphoreGive(_signal);
     const TickType_t started = xTaskGetTickCount();
@@ -457,6 +460,7 @@ void CarDisplay::timerCallback(lv_timer_t *timer)
 void CarDisplay::tick()
 {
     if (screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load()) {
+        _inertia.cancel(); _dragging = false;
         _ui_was_gated = true;
         if (_benchmark.load()) endBenchmark();
         return;
@@ -465,6 +469,13 @@ void CarDisplay::tick()
     // the current view again even if no new drag/motion sample has arrived.
     if (_ui_was_gated) { _ui_was_gated = false; requestFrame(_selected); }
     const uint32_t now = lv_tick_get();
+    if (!_dragging && !_tilt.load() && !_benchmark.load() && _count.load()) {
+        const int32_t frames = _inertia.advance(now);
+        if (frames) {
+            _selected = car_frame_step(_selected, frames, _count.load());
+            requestFrame(_selected);
+        }
+    }
     if (_benchmark.load()) {
         if (now - _bench_start >= 17000) { endBenchmark(true); return; }
         if (now - _bench_start >= 1000 && !_bench_report) {
@@ -673,6 +684,7 @@ void CarDisplay::createControls(int width, int height)
 }
 void CarDisplay::showControls(bool visible)
 {
+    if (visible) { _inertia.cancel(); _dragging = false; }
     _controls_visible.store(visible);
     if (!_overlay) return;
     if (visible) {
@@ -725,6 +737,7 @@ void CarDisplay::modeCallback(lv_event_t *event)
 }
 void CarDisplay::selectMotion(bool motion)
 {
+    if (motion) _inertia.cancel();
     if (_tilt.load() != motion) {
         _epoch.fetch_add(1);
         _tilt_anchor.store(_selected);
@@ -741,6 +754,11 @@ void CarDisplay::touchCallback(lv_event_t *event)
     auto *app = static_cast<CarDisplay *>(lv_event_get_user_data(event));
     const lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (code == LV_EVENT_RELEASED && app->_dragging && app->_gesture_moved &&
+            !screen_power_is_off() && !screen_power_menu_is_open() &&
+            !app->_controls_visible.load() && !app->_tilt.load())
+            app->_inertia.release(lv_tick_get());
+        else app->_inertia.cancel();
         if (code == LV_EVENT_RELEASED && app->_dragging && !app->_gesture_moved)
             app->showControls(!app->_controls_visible.load());
         app->_dragging = false;
@@ -751,6 +769,7 @@ void CarDisplay::touchCallback(lv_event_t *event)
     if (!input) return;
     lv_point_t point; lv_indev_get_point(input, &point);
     if (code == LV_EVENT_PRESSED) {
+        app->_inertia.press(lv_tick_get());
         if (app->_benchmark.load()) app->endBenchmark();
         app->_dragging = true; app->_gesture_moved = false;
         app->_last_x = app->_press_x = point.x; app->_press_y = point.y;
@@ -767,6 +786,7 @@ void CarDisplay::touchCallback(lv_event_t *event)
         app->selectMotion(false);
     }
     if (!app->_count.load()) return;
+    app->_inertia.sample(point.x - app->_last_x, lv_tick_get());
     app->_drag_pixels += point.x - app->_last_x;
     app->_last_x = point.x;
     const int32_t frames = app->_drag_pixels / 2;

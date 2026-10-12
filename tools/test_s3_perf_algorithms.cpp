@@ -35,6 +35,8 @@ static_assert(rotation<19, 13, 5, 7>(true, false));
 static_assert(rotation<19, 13, 5, 7>(true, true));
 static_assert(rotation<448, 24, 0, 0>(true, true));
 static_assert(rotation<368, 30, 0, 0>(false, true));
+static_assert(rotation<448, 32, 0, 0>(true, true));
+static_assert(rotation<368, 40, 0, 0>(false, true));
 static_assert(rotation<448, 48, 0, 0>(true, true));
 static_assert(rotation<368, 60, 0, 0>(false, true));
 

@@ -1,3 +1,4 @@
 {
-  "draw_rows": 60
+  "draw_rows": 40,
+  "dual_dma": true
 }

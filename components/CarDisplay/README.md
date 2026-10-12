@@ -25,7 +25,11 @@ JPEG 解码器固定 1.0.2，与厂家视频应用一致。工作线程校验素
 设置面板、亮度范围与记忆行为见 `docs/s3-car-settings.md`。
 
 2026-10-12 性能版增加 8 项 RGB565 LRU、方向预取和帧引用计数，触摸/GUI 只提交目标，
-读卡与解码保持在 worker。当前 `tools/s3_performance_profile.json` 为 60 行，实际使用
-双 PSRAM 绘制缓冲与单内部 DMA 发送缓冲，QSPI 保持 40 MHz。720 帧 SD 素材未改动。
+读卡与解码保持在 worker。当前 `tools/s3_performance_profile.json` 为 40 行、dual_dma，实际使用
+双 PSRAM 绘制缓冲与两块内部 DMA 暂存，第二块在启动服务完成后按内存门槛申请，失败回退单暂存。
+窗口命令与最终块等待完成，非最终块完整拷入暂存后可释放 LVGL 源缓冲，QSPI 保持 40 MHz。720 帧 SD 素材未改动。
 完整性能、缓存命中口径、内存和本版待确认交互见 `docs/s3-performance.md`；缓存命中 FPS
 不能当作全部 720 帧持续解码 FPS。
+
+Touch 松手惯性保持 700 ms 线性减速，具体行为见 `docs/s3-touch-inertia.md`；最新桌面精简、DMA 流水、
+完整结果及局部刷新评估见 `docs/s3-app-trim-dma.md`，本版视觉与惯性仍待人工确认。

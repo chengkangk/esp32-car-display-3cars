@@ -1,14 +1,17 @@
 # S3 V2 汽车 App 测试工程
 
-此工程继承微雪 Brookesia 厂家主界面及应用套件，在首页增加 `Car Display`。
+此工程继承微雪 Brookesia 厂家主界面，当前首页仅注册 `Car Display`、`Clock`、`Settings`。
+开机完成服务初始化后自动打开 Car Display；Home 返回桌面后可进入 Clock / Settings，不会被自动重新打开汽车。
+实现和本版验证记录见 `docs/s3-car-auto-open.md`。
 点击后进入横屏汽车展示，默认 Touch；点按打开深色全屏设置页，提供亮度滑块和 Motion / Touch / Home。
 选择 Motion 或 Touch 立即返回汽车画面并启用对应控制，Motion 沿用 Tilt，Home 返回主界面。
 右上角关闭按钮保留当前模式返回汽车画面。用户已明确取消自动旋转。原生横屏尝试出现条纹，现恢复厂家物理扫描，
 使用 LVGL 刷新块旋转及 QSPI 传输完成回调，不再做整张画布变换或透明混合。
 
 当前性能版保留 720 帧素材，增加有界 RGB565 视角缓存与方向预取。实际刷新块高由
-`tools/s3_performance_profile.json` 的 60 行配置及可重复 BSP 补丁指定，Kconfig 中的
-30 行为后备；QSPI 保持 40 MHz。性能结果、内存和交互验收状态见 `docs/s3-performance.md`。
+`tools/s3_performance_profile.json` 的 40 行与 dual_dma 配置及可重复 BSP/port 补丁指定，Kconfig 中的
+30 行为后备；QSPI 保持 40 MHz。精简了开机闲置音频/聊天任务与 Settings 聊天记录选项，
+保留最新触摸惯性。性能结果、内存、完成同步与交互验收状态见 `docs/s3-app-trim-dma.md`。
 
 新增 PWR 短按切换息屏/亮屏，保持当前 App 和非零亮度；息屏期间禁用触摸、
 暂停汽车读取与 IMU。不设置闲置自动息屏。具体构建、烧录和按键验证状态见 `docs/s3-display-power.md`。
@@ -63,4 +66,5 @@ bundled Python。原 360 帧素材保留，不与新 720 帧混用。
 构建脚本顺序执行 `tools/patch_s3_bsp.py`、`tools/patch_s3_performance.py`，重现驱动及性能补丁。
 USB `CARUSB BENCH 1` 测纯内存 RGB565 双图，`2` 测 SD JPEG，`0` 停止；每项 17 秒，
 触摸/PWR 可取消，结束恢复交互，不新增产品自动旋转。入口 `tools/benchmark_s3_car.py` 当前
-尚不能自动区分提前取消与完整结束，须核对日志统计时长。用户已暂停，恢复前不执行硬件操作。
+区分提前取消与完整结束，检查时长、模式、错误、P95 样本与缓存命中；`3` 为反向冷 JPEG，
+`4` 为预热八视角缓存往返。当前阶段已由用户恢复，其他历史暂停事项不自动恢复。

@@ -20,17 +20,7 @@
 #include "CarDisplay.hpp"
 #include "ScreenPower.hpp"
 #include "car_sd_install.hpp"
-#include "Drawpanel.hpp"
-#include "Gallery.hpp"
-#include "Gravitysphere.hpp"
-#include "MusicPlayer.hpp"
-#include "Recorder.hpp"
 #include "Settings.hpp"
-#include "SpecAnalyzer.hpp"
-#include "VideoPlayer.hpp"
-#include "bsp_board_extra.h"
-#include "chat_history.h"
-#include "esp_brookesia_app_calculator.hpp"
 #include "rtc_service.h"
 #include "storage_service.h"
 #include "system_status.hpp"
@@ -44,6 +34,9 @@
 using namespace esp_brookesia;
 using namespace esp_brookesia::gui;
 using namespace esp_brookesia::systems::phone;
+
+// Reviewed SPI port extension; allocates only after all startup services.
+extern "C" bool car_spi_pipeline_enable(lv_display_t *display);
 
 namespace {
 
@@ -228,21 +221,12 @@ extern "C" void app_main(void)
     }
 
     ESP_UTILS_CHECK_ERROR_EXIT(storage_service_init(), "Initialize SD storage service failed");
-    const esp_err_t chat_history_result = chat_history_init();
-    if (chat_history_result != ESP_OK) {
-        ESP_UTILS_LOGW("AIChats history unavailable: %s", esp_err_to_name(chat_history_result));
-    }
-
     const esp_err_t spiffs_result = bsp_spiffs_mount();
     if (spiffs_result != ESP_OK && spiffs_result != ESP_ERR_INVALID_STATE) {
         ESP_UTILS_LOGW("Internal storage unavailable: %s", esp_err_to_name(spiffs_result));
     }
 
-    const esp_err_t audio_result = bsp_extra_codec_init();
-    if (audio_result != ESP_OK) {
-        ESP_UTILS_LOGW("Audio initialization skipped: %s", esp_err_to_name(audio_result));
-    }
-
+    // No media/AI apps: do not allocate idle codec/I2S or chat-history tasks.
     Phone *phone = new (std::nothrow) Phone();
     ESP_UTILS_CHECK_NULL_EXIT(phone, "Create phone failed");
     StatusBar *status_bar = nullptr;
@@ -262,16 +246,18 @@ extern "C" void app_main(void)
         for (int area = 0; area < bar.area.num; ++area) {
             bar.area.data[area].layout_column_start_offset = 32;
         }
-        // Keep two 140px icon rows. Position the launcher independently of the
-        // thinner bar: 32px clear space, with the page indicator still at bottom.
+        // One page, two centered icon rows, with no reserved pagination area.
         desktop_style.display.flags.enable_app_launcher_flex_size = 0;
         desktop_style.display.app_launcher.data.main.y_start = 76;
         desktop_style.display.app_launcher.data.main.size = gui::StyleSize::RECT_W_PERCENT(
             100, lv_display_get_vertical_resolution(display) - 76);
-        desktop_style.display.app_launcher.data.table.size = gui::StyleSize::RECT_W_PERCENT(100, 284);
+        desktop_style.display.app_launcher.data.table.default_num = 1;
+        desktop_style.display.app_launcher.data.table.size = gui::StyleSize::RECT_W_PERCENT(
+            100, lv_display_get_vertical_resolution(display) - 76 - 28);
         ESP_UTILS_CHECK_FALSE_EXIT(phone->addStylesheet(desktop_style), "Add desktop stylesheet failed");
         ESP_UTILS_CHECK_FALSE_EXIT(phone->begin(), "Begin phone failed");
         ESP_UTILS_LOGI("Desktop status bar: height=44, side inset=32, icon size=26");
+        ESP_UTILS_LOGI("Desktop single page: centered 2+1 icons, no indicator, bottom inset=28");
         const auto &launcher = phone->getStylesheet()->display.app_launcher.data;
         ESP_UTILS_LOGI("Desktop grid: y=%d height=%d, table=%dx%d, icon=%dx%d, columns=%d rows=%d",
                        launcher.main.y_start, launcher.main.size.height,
@@ -286,34 +272,7 @@ extern "C" void app_main(void)
         );
 
         ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::Calculator::requestInstance(), "Calculator"),
-            "Install Calculator failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::Drawpanel::requestInstance(), "Draw"), "Install Draw failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::Gravitysphere::requestInstance(), "Gravitysphere"),
-            "Install Gravitysphere failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
             install_app(phone, apps::Clock::requestInstance(), "Clock"), "Install Clock failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::SpecAnalyzer::requestInstance(), "SpecAnalyzer"),
-            "Install SpecAnalyzer failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::MusicPlayer::requestInstance(), "Music"), "Install Music failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::Gallery::requestInstance(), "Gallery"), "Install Gallery failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::VideoPlayer::requestInstance(), "Video"), "Install Video failed"
-        );
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::Recorder::requestInstance(), "Recorder"), "Install Recorder failed"
         );
         // Settings is an immersive full-screen page: it requests neither the
         // status bar nor the navigation bar, so Brookesia sets the status bar
@@ -344,4 +303,21 @@ extern "C" void app_main(void)
     if (power_result != ESP_OK) ESP_UTILS_LOGW("PWR screen toggle unavailable: %s", esp_err_to_name(power_result));
     ESP_UTILS_LOGI("Brookesia firmware is ready");
     ESP_UTILS_CHECK_ERROR_EXIT(car_sd_install_start(), "Start local USB car installer failed");
+    {
+        LvLockGuard gui_guard;
+        (void)car_spi_pipeline_enable(display);
+        // Use the same START event as a launcher tap so Brookesia owns the
+        // lifecycle, navigation and portrait restoration when Home is used.
+        const systems::base::Context::AppEventData boot_app = {
+            .id = apps::CarDisplay::requestInstance()->getId(),
+            .type = systems::base::Context::AppEventType::START,
+            .data = nullptr,
+        };
+        if (phone->sendAppEvent(&boot_app) &&
+            phone->getManager().getRunningAppById(boot_app.id) != nullptr) {
+            ESP_UTILS_LOGI("Boot auto-open: Car Display started (id: %d)", boot_app.id);
+        } else {
+            ESP_UTILS_LOGW("Boot auto-open failed; Car Display remains available on desktop");
+        }
+    }
 }

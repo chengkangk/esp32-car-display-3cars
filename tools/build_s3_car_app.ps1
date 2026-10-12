@@ -14,5 +14,11 @@ if (!(Test-Path "$carProjectRoot\firmware\s3-car-app\managed_components\waveshar
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $carPython "$PSScriptRoot\patch_s3_performance.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $carPython "$PSScriptRoot\patch_s3_wifi_page.py"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $carPython "$PSScriptRoot\patch_s3_desktop.py"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $carPython "$PSScriptRoot\patch_s3_time_settings.py"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $carPython "$env:IDF_PATH\tools\idf.py" -C "$carProjectRoot\firmware\s3-car-app" -B "$carProjectRoot\build-s3-app" @IdfArguments
 exit $LASTEXITCODE

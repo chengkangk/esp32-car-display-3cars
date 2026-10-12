@@ -152,11 +152,11 @@ print('RGB565 source-row rotation and fused byte swap ready; DMA completion owne
 # scratch follow buffer_size; the QSPI bus already allows a full-frame transfer.
 profile_path = root / 'tools/s3_performance_profile.json'
 draw_rows = json.loads(profile_path.read_text())['draw_rows'] if profile_path.exists() else 30
-if draw_rows not in (30, 60):
-    raise SystemExit('Only the reviewed 30/60 row sizes are supported')
+if draw_rows not in (30, 40, 60):
+    raise SystemExit('Only the 30/40/60 row sizes are supported')
 text = bsp.read_text(encoding='utf-8')
 before = text
-pattern = r'    buffer_size = BSP_LCD_H_RES \* (?:LVGL_BUFFER_HEIGHT|(?:30|60));(?: /\* CAR_DRAW_ROWS \*/)?'
+pattern = r'    buffer_size = BSP_LCD_H_RES \* (?:LVGL_BUFFER_HEIGHT|(?:30|40|60));(?: /\* CAR_DRAW_ROWS \*/)?'
 assert len(re.findall(pattern, text)) == 1
 text = re.sub(pattern, f'    buffer_size = BSP_LCD_H_RES * {draw_rows}; /* CAR_DRAW_ROWS */', text)
 if '/* CAR_BUFFER_REPORT */' not in text:
@@ -168,3 +168,6 @@ if '/* CAR_BUFFER_REPORT */' not in text:
 ''' + anchor)
 if text != before: bsp.write_text(text, encoding='utf-8')
 print(f'Display profile: {draw_rows} rows, QSPI 40 MHz unchanged')
+
+import runpy
+runpy.run_path(str(root / 'tools/patch_s3_dma_pipeline.py'))

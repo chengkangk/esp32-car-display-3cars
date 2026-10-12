@@ -12,6 +12,8 @@ typedef struct {
 void car_perf_read(uint32_t us, bool ok);
 void car_perf_jpeg(uint32_t us, bool ok);
 void car_perf_flush_begin(bool last, uint32_t pixels);
+void car_perf_flush_begin_at(bool last, uint32_t pixels, uint32_t start_us);
+void car_perf_flush_failed(void);
 void car_perf_flush_submit(uint32_t rotate_us);
 void car_perf_flush_done(void);
 void car_perf_snapshot(car_perf_stats_t *out);

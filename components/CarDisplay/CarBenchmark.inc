@@ -10,6 +10,7 @@ bool CarDisplay::benchmark(unsigned mode)
         if (!getSystem()->sendAppEvent(&event)) return false;
     }
     if (!_root || _stop.load()) return false;
+    _inertia.cancel(); _dragging = false;
     if (_benchmark.load()) endBenchmark();
     if (mode == 1 && !_ram[0]) {
         for (unsigned n = 0; n < 2; ++n) {

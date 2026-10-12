@@ -36,14 +36,22 @@ extern "C" void car_perf_jpeg(uint32_t us, bool ok) {
     portEXIT_CRITICAL(&mux);
 }
 extern "C" void car_perf_flush_begin(bool last, uint32_t pixels) {
+    car_perf_flush_begin_at(last, pixels, now());
+}
+extern "C" void car_perf_flush_begin_at(bool last, uint32_t pixels, uint32_t start_us) {
     portENTER_CRITICAL(&mux);
-    strip_start = now(); last_strip = last;
+    strip_start = start_us; last_strip = last;
     if (!refreshing) { refresh_start = strip_start; refreshing = true; }
     totals.bytes += pixels * 2;
     portEXIT_CRITICAL(&mux);
 }
 extern "C" void car_perf_flush_submit(uint32_t us) {
     portENTER_CRITICAL(&mux); totals.rotate_us += us; submit_start = now(); portEXIT_CRITICAL(&mux);
+}
+extern "C" void car_perf_flush_failed() {
+    portENTER_CRITICAL(&mux);
+    ++totals.errors; refreshing = false;
+    portEXIT_CRITICAL(&mux);
 }
 extern "C" void car_perf_flush_done() {
     portENTER_CRITICAL_ISR(&mux);

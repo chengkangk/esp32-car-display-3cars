@@ -5,6 +5,7 @@
 #include "freertos/queue.h"
 #include "lvgl.h"
 #include "CarPerf.h"
+#include "CarTouchInertia.hpp"
 #include "systems/phone/esp_brookesia_phone_app.hpp"
 
 namespace esp_brookesia::apps {
@@ -85,6 +86,7 @@ private:
     std::atomic<bool> _controls_visible{false};
     bool _ui_was_gated = false;
     bool _dragging = false, _gesture_moved = false;
+    CarTouchInertia _inertia;
     int32_t _last_x = 0, _press_x = 0, _press_y = 0, _drag_pixels = 0;
 };
 }
