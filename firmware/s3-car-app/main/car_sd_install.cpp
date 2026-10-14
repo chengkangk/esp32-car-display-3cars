@@ -49,9 +49,16 @@ void handle(char *line, uint8_t *bytes)
     char *command = strtok_r(line + 7, " ", &context);
     if (!command) return;
     if (!strcmp(command, "PING")) { reply("OK", "PING", 1); return; }
+    if (!strcmp(command, "CODEC") || !strcmp(command,"QOIPREP") || !strcmp(command,"QOICHECK")) {
+        if (output || !bsp_display_lock(1000)) { reply("ERROR", "CODEC"); return; }
+        bool prepare=!strcmp(command,"QOIPREP");
+        bool verify=!strcmp(command,"QOICHECK");
+        bool ok=esp_brookesia::apps::CarDisplay::requestInstance()->codecBenchmark(prepare,verify);
+        bsp_display_unlock(); reply(ok?"OK":"ERROR",verify?"QOICHECK":prepare?"QOIPREP":"CODEC"); return;
+    }
     if (!strcmp(command, "BENCH")) {
         unsigned mode = 0;
-        if (output || sscanf(context, "%u", &mode) != 1 || mode > 4) { reply("ERROR", "BENCH"); return; }
+        if (output || sscanf(context, "%u", &mode) != 1 || mode > 9 || mode==5) { reply("ERROR", "BENCH"); return; }
         if (!bsp_display_lock(1000)) { reply("ERROR", "GUI_BUSY"); return; }
         const bool ok = esp_brookesia::apps::CarDisplay::requestInstance()->benchmark(mode);
         bsp_display_unlock();

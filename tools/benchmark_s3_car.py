@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', default='COM4')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--modes', type=int, nargs='+', choices=(1, 2, 3, 4), default=[1, 2])
+    parser.add_argument('--modes', type=int, nargs='+', choices=(1, 2, 3, 4, 6, 7, 8, 9), default=[1, 2])
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('xb') as log:

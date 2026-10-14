@@ -16,6 +16,10 @@ public:
     esp_err_t open(const std::atomic<bool> &cancel,
                    const char *path = "/sdcard/cars/frames.carpack", bool verify_payload = false);
     esp_err_t readFrame(uint32_t index, uint8_t *buffer, size_t capacity, size_t &length);
+    esp_err_t openPreferred(const std::atomic<bool> &cancel);
+    bool qoi() const { return _qoi; }
+    uint32_t sourceCrc() const { return _source_crc; }
+    uint32_t originCrc() const { return _origin_crc; }
     void close();
     uint32_t count() const { return _count; }
     uint32_t width() const { return _width; }
@@ -29,4 +33,6 @@ private:
     storage_service_lease_t _lease = {};
     std::vector<Entry> _entries;
     uint32_t _capacity = 0, _count = 0, _width = 0, _height = 0;
+    bool _qoi = false;
+    uint32_t _source_crc = 0, _origin_crc = 0;
 };

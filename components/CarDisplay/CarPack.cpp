@@ -31,6 +31,7 @@ void CarPack::close()
     storage_service_release(&_lease);
     std::vector<Entry>().swap(_entries);
     _capacity = _count = _width = _height = 0;
+    _qoi = false; _source_crc = _origin_crc = 0;
 }
 
 esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length)
@@ -72,7 +73,7 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     esp_err_t result = storage_service_acquire(&_lease);
     if (result != ESP_OK) return result;
     _file = fopen(path, "rb");
-    if (!_file && !verify_payload) {
+    if (!_file && !verify_payload && !strcmp(path, "/sdcard/cars/frames.carpack")) {
         // Recover the previous validated pack if power failed between the two
         // FAT renames. Do not use an unverified .part file.
         _file = fopen("/sdcard/cars/frames.previous", "rb");
@@ -103,7 +104,8 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     if (result != ESP_OK) { close(); return result; }
     const uint32_t header_crc = header.header_crc;
     header.header_crc = 0;
-    if (memcmp(header.magic, "CARPK01\0", 8) || header.version != 1 ||
+    const bool qoi = !memcmp(header.magic, "CARPK02\0", 8) && header.version == 2;
+    if ((!qoi && (memcmp(header.magic, "CARPK01\0", 8) || header.version != 1)) ||
         esp_rom_crc32_le(0, reinterpret_cast<const uint8_t *>(&header), sizeof(header)) != header_crc ||
         !header.count || header.count > 4096 || !header.width || !header.height ||
         header.width > 448 || header.height > 368) {
@@ -122,7 +124,7 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     for (uint32_t i = 0; i < header.count; ++i) {
         const Entry &entry = _entries[i];
         if (entry.index != i || entry.offset < previous_end || entry.offset > header.total ||
-            entry.size < 4 || entry.size > MAX_JPEG_BYTES || entry.size > header.total - entry.offset) {
+            entry.size < (qoi ? 22u : 4u) || entry.size > (qoi ? 131072u : MAX_JPEG_BYTES) || entry.size > header.total - entry.offset) {
             close(); return ESP_ERR_INVALID_SIZE;
         }
         previous_end = entry.offset + entry.size;
@@ -143,9 +145,26 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     }
     if (verify_payload && crc != header.payload_crc) { close(); return ESP_ERR_INVALID_CRC; }
     _count = header.count; _width = header.width; _height = header.height;
+    _qoi = qoi; _source_crc = header_crc;
+    if(qoi) memcpy(&_origin_crc, header.reserved, sizeof(_origin_crc));
     ESP_LOGI("car_pack", "SD material: %s; %lu bytes, %lu frames", path,
              static_cast<unsigned long>(_capacity), static_cast<unsigned long>(_count));
     return ESP_OK;
+}
+
+esp_err_t CarPack::openPreferred(const std::atomic<bool> &cancel)
+{
+    esp_err_t result = open(cancel);
+    if(result != ESP_OK || qoi()) return result;
+    const uint32_t crc=sourceCrc(), n=count(), w=width(), h=height();
+    for(const char *path : {"/sdcard/cars/frames.qoipack", "/sdcard/cars/frames.qoi.previous"}) {
+        result=open(cancel,path);
+        if(result==ESP_OK && qoi() && originCrc()==crc && count()==n && width()==w && height()==h) {
+            ESP_LOGI("car_pack","Using RGB565-preserving QOI companion; original JPEG retained");
+            return ESP_OK;
+        }
+    }
+    return open(cancel);
 }
 
 esp_err_t CarPack::readFrame(uint32_t index, uint8_t *buffer, size_t capacity, size_t &length)

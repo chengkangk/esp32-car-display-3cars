@@ -6,6 +6,7 @@
 #include "lvgl.h"
 #include "CarPerf.h"
 #include "CarTouchInertia.hpp"
+#include "CarDirtyRegion.hpp"
 #include "systems/phone/esp_brookesia_phone_app.hpp"
 
 namespace esp_brookesia::apps {
@@ -14,6 +15,11 @@ public:
     static CarDisplay *requestInstance();
     bool materialInUse() const { return !_stopped.load(); }
     bool benchmark(unsigned mode); // Local USB, called with BSP/LVGL lock held.
+    bool codecBenchmark(bool prepare = false, bool verify = false) {
+        if (_stopped.load() || _benchmark.load() || _codec_requested.load() || _codec_running.load()) return false;
+        _codec_cancel.store(false); _codec_prepare.store(prepare); _codec_verify.store(verify);
+        _codec_requested.store(true); xSemaphoreGive(_signal); return true;
+    }
 protected:
     CarDisplay();
     bool init() override;
@@ -43,6 +49,9 @@ private:
     static void dismissCallback(lv_event_t *event);
     static void brightnessCallback(lv_event_t *event);
     static void freeFrame(Frame *frame);
+    struct Pending { Frame *frame = nullptr, *base = nullptr; CarDirtyRegion dirty; CarDirtyPlan plan; bool banded = false; };
+    static void freePending(Pending *pending);
+    void publishFrame(Frame *frame);
     void workerLoop();
     void motionLoop();
     void tick();
@@ -55,6 +64,9 @@ private:
     void endBenchmark(bool completed = false);
     void reportPerformance(const char *mode, const car_perf_stats_t *cutoff = nullptr);
     std::atomic<unsigned> _benchmark{0};
+    std::atomic<bool> _codec_requested{false}, _codec_running{false}, _codec_cancel{false};
+    std::atomic<bool> _codec_prepare{false}, _using_qoi{false}, _qoi_available{false};
+    std::atomic<bool> _codec_verify{false};
     Frame *_ram[2] = {};
     uint32_t _bench_start = 0, _bench_report = 0, _bench_completed = 0, _bench_saved = 0;
     uint32_t _bench_measure_start = 0;
@@ -68,12 +80,21 @@ private:
     std::atomic<bool> _stop{false}, _stopped{true}, _paused{false};
     std::atomic<bool> _tilt{false}, _motion_stopped{true};
     std::atomic<uint32_t> _tilt_anchor{0}, _tilt_request{0}, _tilt_session{0};
+    std::atomic<int32_t> _motion_rate_milli{0};
+    std::atomic<uint32_t> _motion_presented_view{0};
     std::atomic<esp_err_t> _motion_error{ESP_OK};
     std::atomic<uint32_t> _requested{0}, _count{0}, _epoch{0};
     std::atomic<uint32_t> _latest_requested{0};
     std::atomic<int> _prefetch_direction{1};
     uint32_t _previous_request = UINT32_MAX;
-    std::atomic<Frame *> _pending{nullptr};
+    std::atomic<Pending *> _pending{nullptr};
+    portMUX_TYPE _comparison_lock = portMUX_INITIALIZER_UNLOCKED;
+    Frame *_comparison_frame = nullptr; // weak pointer protected until retained
+    struct DirtyMemo { uint32_t epoch=UINT32_MAX, from=0, to=0; CarDirtyRegion region; };
+    DirtyMemo _dirty_memo[16]; // worker-only, immutable pixels for each view/epoch
+    unsigned _dirty_memo_next = 0;
+    lv_image_dsc_t _display_image = {};
+    bool _force_full = true;
     lv_obj_t *_root = nullptr, *_image[2] = {}, *_status = nullptr;
     lv_obj_t *_overlay = nullptr, *_motion_button = nullptr, *_touch_button = nullptr;
     lv_obj_t *_brightness_slider = nullptr, *_brightness_label = nullptr;

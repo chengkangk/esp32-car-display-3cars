@@ -2,6 +2,8 @@
 import re
 
 NAMES = {1: 'RAM_RGB565', 2: 'SD_JPEG', 3: 'SD_JPEG_REVERSE', 4: 'SD_CACHE_BOUNCE'}
+NAMES.update({6:'SD_QOI',7:'SD_QOI_REVERSE'})
+NAMES.update({8:'MOTION_QOI_40',9:'MOTION_QOI_80'})
 
 
 class Run:
@@ -24,6 +26,8 @@ class Run:
             self.began = True
         if f'PERF mode={self.name} ' in line:
             values = dict(re.findall(r'(\w+)=([^\s;]+)', line))
+            if ('QOI' in self.name) and values.get('decoder') != 'QOI565':
+                raise ValueError('QOI diagnostic fell back to JPEG')
             if not self.began:
                 raise ValueError('Window before measurement start')
             self.window_seconds += float(values['elapsed'].rstrip('s'))

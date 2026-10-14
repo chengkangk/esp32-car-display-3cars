@@ -2,7 +2,8 @@
 // bounded, USB-only, and restores the user's selected view and mode.
 bool CarDisplay::benchmark(unsigned mode)
 {
-    if (mode > 4 || CarPack::installing.load()) return false;
+    if (mode == 5 || mode > 9 || CarPack::installing.load()) return false;
+    if((mode==6||mode==7||mode>=8)&&!_qoi_available.load())return false;
     if (!mode) { if (_benchmark.load()) endBenchmark(); return true; }
     if (!getSystem()) return false;
     if (getSystem()->getManager().getActiveApp() != this) {
@@ -36,8 +37,11 @@ bool CarDisplay::benchmark(unsigned mode)
     _bench_cache_base.store(_selected); _bench_cache_offset = 0; _bench_cache_step = 1;
     car_perf_snapshot(&_perf_start);
     _benchmark.store(mode);
-    lv_timer_set_period(_timer, 1);
-    lv_timer_set_period(lv_display_get_refr_timer(lv_display_get_default()), 1);
+    _tilt.store(mode >= 8);
+    _motion_rate_milli.store(mode >= 8 ? (mode == 8 ? 40000 : 80000) : 0);
+    _tilt_request.store(_selected);
+    lv_timer_set_period(_timer, mode >= 8 ? 16 : 1);
+    lv_timer_set_period(lv_display_get_refr_timer(lv_display_get_default()), mode >= 8 ? 15 : 1);
     if (mode >= 2) requestFrame(_selected);
     ESP_LOGI(TAG, "PERF preparing %s; auto stop at 17s, touch/PWR cancels; internal_free=%lu largest_dma=%lu psram_free=%lu",
         benchmarkName(mode),
@@ -57,7 +61,7 @@ void CarDisplay::reportPerformance(const char *mode, const car_perf_stats_t *cut
     const uint32_t now = lv_tick_get(), frames = current.frames - _perf_previous.frames;
     const uint32_t reads = current.reads - _perf_previous.reads, decodes = current.decodes - _perf_previous.decodes;
     const double seconds = (now - _bench_report) / 1000.0;
-    ESP_LOGI(TAG, "PERF mode=%s elapsed=%.3fs completed=%lu fps=%.2f tf_ms=%.3f jpeg_ms=%.3f qspi_ms=%.3f rotate_ms=%.3f refresh_ms=%.3f bytes=%llu strips=%lu errors=%lu reads=%lu decodes=%lu cache_hits=%lu cache_misses=%lu prefetches=%lu prefetch_cancelled=%lu",
+    ESP_LOGI(TAG, "PERF mode=%s elapsed=%.3fs completed=%lu fps=%.2f tf_ms=%.3f jpeg_ms=%.3f qspi_ms=%.3f rotate_ms=%.3f refresh_ms=%.3f bytes=%llu strips=%lu errors=%lu reads=%lu decodes=%lu cache_hits=%lu cache_misses=%lu prefetches=%lu prefetch_cancelled=%lu decoder=%s",
         mode, seconds, static_cast<unsigned long>(frames), frames / seconds,
         reads ? (current.read_us - _perf_previous.read_us) / (1000.0 * reads) : 0,
         decodes ? (current.jpeg_us - _perf_previous.jpeg_us) / (1000.0 * decodes) : 0,
@@ -70,8 +74,11 @@ void CarDisplay::reportPerformance(const char *mode, const car_perf_stats_t *cut
         static_cast<unsigned long>(current.cache_hits - _perf_previous.cache_hits),
         static_cast<unsigned long>(current.cache_misses - _perf_previous.cache_misses),
         static_cast<unsigned long>(current.prefetches - _perf_previous.prefetches),
-        static_cast<unsigned long>(current.prefetch_cancelled - _perf_previous.prefetch_cancelled));
+        static_cast<unsigned long>(current.prefetch_cancelled - _perf_previous.prefetch_cancelled), _using_qoi.load()?"QOI565":"JPEG");
     _perf_previous = current; _bench_report = now;
+    ESP_LOGI(TAG, "MOTION READ consumed=%lu reused=%lu obsolete=%lu",
+        static_cast<unsigned long>(current.motion_reads), static_cast<unsigned long>(current.motion_reuses),
+        static_cast<unsigned long>(current.motion_discards));
 }
 void CarDisplay::endBenchmark(bool completed)
 {
@@ -98,6 +105,7 @@ void CarDisplay::endBenchmark(bool completed)
         static_cast<unsigned long>(_bench_measure_start ? current.prefetches - _perf_start.prefetches : 0),
         static_cast<unsigned long>(_bench_measure_start ? current.prefetch_cancelled - _perf_start.prefetch_cancelled : 0));
     _epoch.fetch_add(1); _selected = _bench_saved;
+    _motion_rate_milli.store(0);
     _stats_tick = lv_tick_get(); _displayed = 0;
     car_perf_snapshot(&_perf_previous);
     _tilt.store(_bench_saved_motion); _tilt_request.store(_selected); _tilt_anchor.store(_selected); _tilt_session.fetch_add(1);

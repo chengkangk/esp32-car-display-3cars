@@ -81,7 +81,7 @@ bool TimePage::run()
     auto *save = lv_button_create(page_root);
     save_button = save;
     lv_obj_set_size(save, 240, 60);
-    lv_obj_align(save, LV_ALIGN_BOTTOM_MID, 0, -58);
+    lv_obj_align(save, LV_ALIGN_BOTTOM_MID, 0, -82);
     lv_obj_set_style_bg_color(save, lv_color_hex(0x164B68), 0);
     lv_obj_add_event_cb(save, save_cb, LV_EVENT_CLICKED, this);
     auto *label = lv_label_create(save);
@@ -95,7 +95,7 @@ bool TimePage::run()
     lv_obj_set_style_text_font(message, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(message, lv_color_hex(settings_ui::COLOR_SECONDARY_TEXT), 0);
     lv_label_set_text(message, "Swipe up/down to select\nWi-Fi may sync time automatically");
-    lv_obj_align(message, LV_ALIGN_BOTTOM_MID, 0, -12);
+    lv_obj_align(message, LV_ALIGN_BOTTOM_MID, 0, -36);
     save_timer = lv_timer_create(save_timer_cb, 50, this);
     if (!save_timer) {
         lv_obj_add_state(save_button, LV_STATE_DISABLED);

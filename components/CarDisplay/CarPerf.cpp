@@ -79,6 +79,12 @@ extern "C" void car_perf_prefetch(bool cancelled) {
     if (cancelled) ++totals.prefetch_cancelled; else ++totals.prefetches;
     portEXIT_CRITICAL(&mux);
 }
+extern "C" void car_perf_motion_read(bool useful, bool reused) {
+    portENTER_CRITICAL(&mux);
+    if (useful) { ++totals.motion_reads; if (reused) ++totals.motion_reuses; }
+    else ++totals.motion_discards;
+    portEXIT_CRITICAL(&mux);
+}
 extern "C" void car_perf_measure_begin(car_perf_stats_t *start) {
     portENTER_CRITICAL(&mux);
     memset(gaps, 0, sizeof(gaps)); memset(refreshes, 0, sizeof(refreshes));

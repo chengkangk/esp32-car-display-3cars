@@ -1,4 +1,5 @@
 {
   "draw_rows": 40,
-  "dual_dma": true
+  "dual_dma": true,
+  "sd_clock_mhz": 40
 }

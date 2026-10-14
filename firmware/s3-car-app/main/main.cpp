@@ -246,7 +246,7 @@ extern "C" void app_main(void)
         for (int area = 0; area < bar.area.num; ++area) {
             bar.area.data[area].layout_column_start_offset = 32;
         }
-        // One page, two centered icon rows, with no reserved pagination area.
+        // One page, two fixed columns; Settings stays below Car Display.
         desktop_style.display.flags.enable_app_launcher_flex_size = 0;
         desktop_style.display.app_launcher.data.main.y_start = 76;
         desktop_style.display.app_launcher.data.main.size = gui::StyleSize::RECT_W_PERCENT(
@@ -254,10 +254,16 @@ extern "C" void app_main(void)
         desktop_style.display.app_launcher.data.table.default_num = 1;
         desktop_style.display.app_launcher.data.table.size = gui::StyleSize::RECT_W_PERCENT(
             100, lv_display_get_vertical_resolution(display) - 76 - 28);
+        auto &desktop_icon = desktop_style.display.app_launcher.data.icon;
+        desktop_icon.main.size = gui::StyleSize::SQUARE(150);
+        desktop_icon.main.layout_row_pad = 10;
+        desktop_icon.image.default_size = gui::StyleSize::SQUARE(110);
+        desktop_icon.image.press_size = gui::StyleSize::SQUARE(99);
+        desktop_icon.label.text_font = gui::StyleFont::SIZE(18);
         ESP_UTILS_CHECK_FALSE_EXIT(phone->addStylesheet(desktop_style), "Add desktop stylesheet failed");
         ESP_UTILS_CHECK_FALSE_EXIT(phone->begin(), "Begin phone failed");
         ESP_UTILS_LOGI("Desktop status bar: height=44, side inset=32, icon size=26");
-        ESP_UTILS_LOGI("Desktop single page: centered 2+1 icons, no indicator, bottom inset=28");
+        ESP_UTILS_LOGI("Desktop single page: left aligned 2+1 icons, image=110 text=18, no indicator, bottom inset=28");
         const auto &launcher = phone->getStylesheet()->display.app_launcher.data;
         ESP_UTILS_LOGI("Desktop grid: y=%d height=%d, table=%dx%d, icon=%dx%d, columns=%d rows=%d",
                        launcher.main.y_start, launcher.main.size.height,

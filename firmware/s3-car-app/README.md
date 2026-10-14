@@ -11,6 +11,7 @@
 当前性能版保留 720 帧素材，增加有界 RGB565 视角缓存与方向预取。实际刷新块高由
 `tools/s3_performance_profile.json` 的 40 行与 dual_dma 配置及可重复 BSP/port 补丁指定，Kconfig 中的
 30 行为后备；QSPI 保持 40 MHz。精简了开机闲置音频/聊天任务与 Settings 聊天记录选项，
+SDMMC 当前请求 40 MHz、1 位，挂载日志核对实际协商频率，配置与结果见 `docs/s3-sd-40mhz.md`。
 保留最新触摸惯性。性能结果、内存、完成同步与交互验收状态见 `docs/s3-app-trim-dma.md`。
 
 新增 PWR 短按切换息屏/亮屏，保持当前 App 和非零亮度；息屏期间禁用触摸、

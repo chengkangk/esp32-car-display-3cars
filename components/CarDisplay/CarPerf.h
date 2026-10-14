@@ -8,6 +8,7 @@ typedef struct {
     uint64_t read_us, jpeg_us, transfer_us, rotate_us, refresh_us, bytes;
     uint32_t reads, decodes, strips, frames, errors;
     uint32_t cache_hits, cache_misses, prefetches, prefetch_cancelled;
+    uint32_t motion_reads, motion_reuses, motion_discards;
 } car_perf_stats_t;
 void car_perf_read(uint32_t us, bool ok);
 void car_perf_jpeg(uint32_t us, bool ok);
@@ -19,6 +20,7 @@ void car_perf_flush_done(void);
 void car_perf_snapshot(car_perf_stats_t *out);
 void car_perf_cache(bool hit);
 void car_perf_prefetch(bool cancelled);
+void car_perf_motion_read(bool useful, bool reused);
 typedef struct { uint32_t gap_p95_us, refresh_p95_us, samples, overflow; } car_perf_distribution_t;
 void car_perf_measure_begin(car_perf_stats_t *start);
 void car_perf_measure_end(car_perf_distribution_t *out, car_perf_stats_t *end);

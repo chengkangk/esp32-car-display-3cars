@@ -51,6 +51,16 @@ class Validation(unittest.TestCase):
             else:
                 with self.assertRaises(ValueError): run.consume(end)
 
+    def test_motion_requires_qoi_and_complete_physical_refreshes(self):
+        for mode, name in [(8, 'MOTION_QOI_40'), (9, 'MOTION_QOI_80')]:
+            run = Run(mode)
+            run.consume(f'PERF BEGIN mode={name} warmup=1000ms measurement=16000ms')
+            with self.assertRaises(ValueError):
+                run.consume(f'PERF mode={name} elapsed=16.000s completed=400 errors=0 decoder=JPEG')
+            run.consume(f'PERF mode={name} elapsed=16.000s completed=400 errors=0 decoder=QOI565')
+            self.assertTrue(run.consume(self.end(mode=name)))
+            self.assertEqual(run.result['fps'], 25)
+
 
 if __name__ == '__main__':
     unittest.main()

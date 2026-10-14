@@ -169,5 +169,36 @@ if '/* CAR_BUFFER_REPORT */' not in text:
 if text != before: bsp.write_text(text, encoding='utf-8')
 print(f'Display profile: {draw_rows} rows, QSPI 40 MHz unchanged')
 
+# The board routes only SD D0. Change the clock independently of LCD QSPI;
+# the protocol negotiates high-speed support with the card during mounting.
+sd_clock = json.loads(profile_path.read_text()).get('sd_clock_mhz', 20)
+if sd_clock not in (20, 40):
+    raise SystemExit('Only SDMMC 20/40 MHz, 1-bit profiles are supported')
+text = bsp.read_text(encoding='utf-8')
+before = text
+assert text.count('        .width = 1,') == 1
+if '/* CAR_SD_CLOCK */' not in text:
+    anchor = '    sdmmc_host_t host = SDMMC_HOST_DEFAULT();'
+    assert text.count(anchor) == 1
+    text = text.replace(anchor, anchor + '\n    host.max_freq_khz = SDMMC_FREQ_DEFAULT; /* CAR_SD_CLOCK */')
+pattern = r'    host.max_freq_khz = SDMMC_FREQ_(?:DEFAULT|HIGHSPEED); /\* CAR_SD_CLOCK \*/'
+assert len(re.findall(pattern, text)) == 1
+text = re.sub(pattern, '    host.max_freq_khz = SDMMC_FREQ_' +
+              ('HIGHSPEED' if sd_clock == 40 else 'DEFAULT') + '; /* CAR_SD_CLOCK */', text)
+if '/* CAR_SD_REPORT:' not in text:
+    anchor = '    return esp_vfs_fat_sdmmc_mount(BSP_SD_MOUNT_POINT, &host, &slot_config, &mount_config, &bsp_sdcard);'
+    assert text.count(anchor) == 1
+    text = text.replace(anchor, '''    /* CAR_SD_REPORT: requested clock is not proof of the negotiated clock. */
+    esp_err_t result = esp_vfs_fat_sdmmc_mount(BSP_SD_MOUNT_POINT, &host, &slot_config, &mount_config, &bsp_sdcard);
+    if (result == ESP_OK && bsp_sdcard) {
+        ESP_LOGI(TAG, "Car SD: requested=%u kHz negotiated=%u kHz actual=%u kHz width=%u bit",
+                 (unsigned)host.max_freq_khz, (unsigned)bsp_sdcard->max_freq_khz,
+                 (unsigned)bsp_sdcard->real_freq_khz, (unsigned)(1U << bsp_sdcard->log_bus_width));
+    }
+    return result;''')
+if text != before:
+    bsp.write_text(text, encoding='utf-8')
+print(f'SDMMC profile: {sd_clock} MHz maximum, 1-bit wiring unchanged')
+
 import runpy
 runpy.run_path(str(root / 'tools/patch_s3_dma_pipeline.py'))
