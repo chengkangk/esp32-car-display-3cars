@@ -18,6 +18,15 @@ tools/video-runtime/
 /Toyota-supra.rar
 /2.rar
 /Animations.rar
+/car-3.rar
+/72ppi.rar
+/clock-car-show-3.rar
+/icon.rar
+/number.rar
+/number-year-m-d.rar
+/assets/source/car-3/
+/assets/source/app-icons/
+/assets/prepared/car-3-720/frames.carpack
 /assets/source/material-2/
 /assets/source/animations-720/
 /assets/prepared/animations-720/frames.carpack
@@ -30,6 +39,9 @@ tools/video-runtime/
 /assets/prepared/material-2-sequence/frames.carpack
 /assets/source/toyota-supra/*.mp4
 /docs/reference-video-frames/
+/tools/s3_clock/date_font/
+/tools/s3_clock/imported/
+/tools/s3_clock/*.rgb565
 
 # Local credentials and private configuration.
 .env

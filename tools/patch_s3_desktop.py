@@ -29,15 +29,17 @@ text = text.replace(old_alignment, '''    // Keep the incomplete last row in its
 source.write_text(text, encoding='utf-8', newline='\n')
 icon_source = source.with_name('esp_brookesia_app_launcher_icon.cpp')
 icon_text = icon_source.read_text(encoding='utf-8')
-if '/* CAR_DESKTOP_ROUNDED_ICON */' not in icon_text:
-    anchor = '    lv_obj_set_size(_icon_main_obj.get(), _data.image.default_size.width, _data.image.default_size.height);'
-    assert icon_text.count(anchor) == 1
-    icon_text = icon_text.replace(anchor, anchor + '''
-    /* CAR_DESKTOP_ROUNDED_ICON */
+legacy_rounding = '''    /* CAR_DESKTOP_ROUNDED_ICON */
     // Clip the square car artwork to match the other rounded app icons.
     if (std::string(_info.name) == "Car Display") {
         lv_obj_set_style_radius(_icon_main_obj.get(), _data.image.default_size.width * 22 / 100, 0);
         lv_obj_set_style_clip_corner(_icon_main_obj.get(), true, 0);
-    }''')
+    }'''
+if legacy_rounding in icon_text:
+    # The launcher PNG already includes its rounded frame. An additional
+    # LVGL clip mask cut into all four corners of that artwork.
+    icon_text = icon_text.replace(legacy_rounding, '', 1)
     icon_source.write_text(icon_text, encoding='utf-8', newline='\n')
+elif 'CAR_DESKTOP_ROUNDED_ICON' in icon_text:
+    raise RuntimeError('Found a partial legacy Car Display icon clipping patch')
 print('S3 single-page desktop patch ready')

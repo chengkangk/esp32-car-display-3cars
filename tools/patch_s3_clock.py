@@ -1,0 +1,44 @@
+"""Install the custom neon digital Clock face into the ignored upstream tree."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[1]
+component = root / 'vendor/ESP32-S3-Touch-AMOLED-1.8/firmware/brookesia/components/Clock'
+template = root / 'tools/s3_clock'
+frame_files = [f'clock_frame_{index:02d}.rgb565' for index in range(8)]
+
+subprocess.run(
+    [sys.executable, str(root / 'tools/generate_s3_clock_digits.py')],
+    check=True,
+)
+
+for name in ('Clock.cpp', 'Clock.hpp', 'ClockDigitsFont.c', *frame_files):
+    source = template / name
+    target = component / name
+    if not source.is_file():
+        raise FileNotFoundError(f'Required Clock source asset is missing: {source}')
+    if not target.exists() or target.read_bytes() != source.read_bytes():
+        shutil.copyfile(source, target)
+
+cmake = component / 'CMakeLists.txt'
+text = cmake.read_text(encoding='utf-8')
+original_text = text
+if '"ClockDigitsFont.c"' not in text:
+    old_sources = 'SRCS "Clock.cpp"'
+    assert text.count(old_sources) == 1, f'Unexpected Clock component sources in {cmake}'
+    text = text.replace(old_sources, 'SRCS "Clock.cpp" "ClockDigitsFont.c"')
+if '"clock_frame_00.rgb565"' not in text:
+    old_sources = '    SRCS "Clock.cpp" "ClockDigitsFont.c"'
+    assert text.count(old_sources) == 1, f'Unexpected Clock component sources in {cmake}'
+    embed_files = '    EMBED_FILES ' + ' '.join(f'"{name}"' for name in frame_files)
+    text = text.replace(old_sources, old_sources + '\n' + embed_files)
+if 'REQUIRES brookesia_core rtc_service system_status CarDisplay' not in text:
+    old = 'REQUIRES brookesia_core rtc_service system_status'
+    assert text.count(old) == 1, f'Unexpected Clock component dependencies in {cmake}'
+    text = text.replace(old, 'REQUIRES brookesia_core rtc_service system_status CarDisplay')
+if text != original_text:
+    cmake.write_text(text, encoding='utf-8')
+
+print('Custom Clock face, slideshow frames, slanted digits, and battery snapshot dependency ready')

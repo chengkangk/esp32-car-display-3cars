@@ -6,10 +6,11 @@ import serial
 from esptool.reset import HardReset
 
 p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('--port', default='COM4')
 p.add_argument('--output', type=Path, required=True)
 a = p.parse_args()
 s = serial.Serial()
-s.port = 'COM4'; s.baudrate = 115200; s.timeout = 0.2
+s.port = a.port; s.baudrate = 115200; s.timeout = 0.2
 s.dtr = s.rts = False
 s.open()
 try:

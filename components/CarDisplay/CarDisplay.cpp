@@ -30,6 +30,9 @@ namespace {
 constexpr size_t JPEG_CAPACITY = 131072; // bounded input for JPEG or QOI companion
 constexpr size_t PIXEL_CAPACITY = 2 * 1024 * 1024;
 const char *TAG = "car_app";
+constexpr uint32_t SETTINGS_BG = 0x000000;
+constexpr uint32_t SETTINGS_ACCENT = 0xB3FA33;
+constexpr uint32_t SETTINGS_MUTED = 0x587218;
 const char *benchmarkName(unsigned mode) {
     if (mode == 8) return "MOTION_QOI_40";
     if (mode == 9) return "MOTION_QOI_80";
@@ -756,7 +759,7 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_remove_style_all(_overlay);
     lv_obj_set_size(_overlay, width, height);
     lv_obj_center(_overlay);
-    lv_obj_set_style_bg_color(_overlay, lv_color_hex(0x141f30), 0);
+    lv_obj_set_style_bg_color(_overlay, lv_color_hex(SETTINGS_BG), 0);
     lv_obj_set_style_bg_opa(_overlay, LV_OPA_COVER, 0);
     lv_obj_remove_flag(_overlay, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
 
@@ -764,16 +767,16 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_remove_style_all(panel);
     lv_obj_set_size(panel, width, height);
     lv_obj_center(panel);
-    lv_obj_set_style_bg_color(panel, lv_color_hex(0x141f30), 0);
+    lv_obj_set_style_bg_color(panel, lv_color_hex(SETTINGS_BG), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(panel, lv_color_hex(0xeaf5ff), 0);
+    lv_obj_set_style_text_color(panel, lv_color_white(), 0);
     lv_obj_set_style_text_font(panel, &lv_font_montserrat_18, 0);
     lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
 
     lv_obj_t *heading = lv_label_create(panel);
     lv_label_set_text(heading, "Settings");
     lv_obj_set_style_text_font(heading, &lv_font_montserrat_24, 0);
-    lv_obj_set_style_text_color(heading, lv_color_hex(0xbbeeff), 0);
+    lv_obj_set_style_text_color(heading, lv_color_white(), 0);
     lv_obj_set_pos(heading, 24, 28);
 
     lv_obj_t *dismiss = lv_button_create(panel);
@@ -782,11 +785,12 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_align(dismiss, LV_ALIGN_TOP_RIGHT, -16, 14);
     lv_obj_set_ext_click_area(dismiss, 8);
     lv_obj_set_style_radius(dismiss, 28, 0);
-    lv_obj_set_style_bg_color(dismiss, lv_color_hex(0x25364d), 0);
+    lv_obj_set_style_bg_color(dismiss, lv_color_hex(SETTINGS_ACCENT), 0);
     lv_obj_set_style_bg_opa(dismiss, LV_OPA_COVER, 0);
     lv_obj_t *close_label = lv_label_create(dismiss);
     lv_label_set_text(close_label, LV_SYMBOL_CLOSE);
     lv_obj_set_style_text_font(close_label, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(close_label, lv_color_black(), 0);
     lv_obj_remove_flag(close_label, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_center(close_label);
     lv_obj_add_event_cb(dismiss, dismissCallback, LV_EVENT_CLICKED, this);
@@ -797,8 +801,11 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_size(brightness, card_width, 104);
     lv_obj_set_pos(brightness, 24, 96);
     lv_obj_set_style_radius(brightness, 16, 0);
-    lv_obj_set_style_bg_color(brightness, lv_color_hex(0x253d64), 0);
+    lv_obj_set_style_bg_color(brightness, lv_color_hex(SETTINGS_BG), 0);
     lv_obj_set_style_bg_opa(brightness, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(brightness, lv_color_hex(SETTINGS_ACCENT), 0);
+    lv_obj_set_style_border_opa(brightness, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(brightness, 4, 0);
     lv_obj_remove_flag(brightness, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
 
     lv_obj_t *sun = lv_obj_create(brightness);
@@ -807,7 +814,7 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_size(sun, 10, 10);
     lv_obj_set_pos(sun, 19, 39);
     lv_obj_set_style_radius(sun, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(sun, lv_color_hex(0xc8f5ff), 0);
+    lv_obj_set_style_bg_color(sun, lv_color_hex(SETTINGS_ACCENT), 0);
     lv_obj_set_style_bg_opa(sun, LV_OPA_COVER, 0);
     static const lv_point_precise_t rays[8][2] = {
         {{24, 28}, {24, 33}}, {{24, 55}, {24, 60}},
@@ -819,7 +826,7 @@ void CarDisplay::createControls(int width, int height)
         lv_obj_t *ray = lv_line_create(brightness);
         lv_line_set_points(ray, points, 2);
         lv_obj_set_style_line_width(ray, 2, 0);
-        lv_obj_set_style_line_color(ray, lv_color_hex(0xc8f5ff), 0);
+        lv_obj_set_style_line_color(ray, lv_color_hex(SETTINGS_ACCENT), 0);
         lv_obj_set_style_line_rounded(ray, true, 0);
     }
     lv_obj_t *brightness_title = lv_label_create(brightness);
@@ -827,17 +834,17 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_pos(brightness_title, 54, 20);
     _brightness_label = lv_label_create(brightness);
     lv_obj_set_style_text_font(_brightness_label, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(_brightness_label, lv_color_hex(0xbbeeff), 0);
+    lv_obj_set_style_text_color(_brightness_label, lv_color_white(), 0);
     lv_obj_align(_brightness_label, LV_ALIGN_TOP_RIGHT, -18, 22);
 
     _brightness_slider = lv_slider_create(brightness);
     lv_obj_set_size(_brightness_slider, card_width - 80, 8);
     lv_obj_set_pos(_brightness_slider, 56, 72);
     lv_slider_set_range(_brightness_slider, 10, 100);
-    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(0x5275af), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(SETTINGS_MUTED), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(_brightness_slider, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(0xb5f3ff), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(0xecfcff), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(_brightness_slider, lv_color_hex(SETTINGS_ACCENT), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(_brightness_slider, lv_color_white(), LV_PART_KNOB);
     lv_obj_set_style_pad_all(_brightness_slider, 5, LV_PART_KNOB);
     lv_obj_add_event_cb(_brightness_slider, brightnessCallback, LV_EVENT_VALUE_CHANGED, this);
     lv_obj_add_event_cb(_brightness_slider, brightnessCallback, LV_EVENT_RELEASED, this);
@@ -847,7 +854,7 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_size(choices, card_width, 80);
     lv_obj_set_pos(choices, 24, height - 124);
     lv_obj_set_style_radius(choices, 16, 0);
-    lv_obj_set_style_bg_color(choices, lv_color_hex(0x253d64), 0);
+    lv_obj_set_style_bg_color(choices, lv_color_hex(SETTINGS_MUTED), 0);
     lv_obj_set_style_bg_opa(choices, LV_OPA_COVER, 0);
     lv_obj_remove_flag(choices, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
     const char *names[] = {LV_SYMBOL_REFRESH " Motion", "Touch", LV_SYMBOL_HOME " Home"};
@@ -858,11 +865,11 @@ void CarDisplay::createControls(int width, int height)
         lv_obj_set_size(button, button_width, 72);
         lv_obj_set_pos(button, 4 + i * button_width, 4);
         lv_obj_set_style_radius(button, 12, 0);
-        lv_obj_set_style_bg_color(button, lv_color_hex(0x253d64), 0);
-        lv_obj_set_style_bg_color(button, lv_color_hex(0x608bf6), LV_STATE_CHECKED);
+        lv_obj_set_style_bg_color(button, lv_color_hex(SETTINGS_MUTED), 0);
+        lv_obj_set_style_bg_color(button, lv_color_hex(SETTINGS_ACCENT), LV_STATE_CHECKED);
         lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-        lv_obj_set_style_text_color(button, lv_color_hex(0xc6dbfc), 0);
-        lv_obj_set_style_text_color(button, lv_color_white(), LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(button, lv_color_white(), 0);
+        lv_obj_set_style_text_color(button, lv_color_black(), LV_STATE_CHECKED);
         lv_obj_remove_flag(button, LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_t *label = lv_label_create(button);
         lv_label_set_text(label, names[i]);

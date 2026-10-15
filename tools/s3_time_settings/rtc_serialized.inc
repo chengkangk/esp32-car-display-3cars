@@ -65,4 +65,25 @@ esp_err_t rtc_service_set_hour_minute(uint8_t hour, uint8_t minute)
              (long long)((esp_timer_get_time() - acquired) / 1000), esp_err_to_name(result));
     return result;
 }
+
+esp_err_t rtc_service_set_date_time(uint16_t year, uint8_t month, uint8_t day,
+                                    uint8_t weekday, uint8_t hour, uint8_t minute)
+{
+    if (year < 2026 || year > 2069 || month < 1 || month > 12 ||
+            day < 1 || day > 31 || weekday > 6 || hour > 23 || minute > 59)
+        return ESP_ERR_INVALID_ARG;
+    if (s_api_mutex == NULL) return ESP_ERR_INVALID_STATE;
+    const int64_t started = esp_timer_get_time();
+    if (xSemaphoreTake(s_api_mutex, pdMS_TO_TICKS(1500)) != pdTRUE) {
+        ESP_LOGW(TAG, "Manual save RTC lock timeout after 1500ms");
+        return ESP_ERR_TIMEOUT;
+    }
+    const int64_t acquired = esp_timer_get_time();
+    const esp_err_t result = rtc_internal_set_date_time(year, month, day, weekday, hour, minute);
+    xSemaphoreGive(s_api_mutex);
+    ESP_LOGI(TAG, "Manual calendar save: wait_ms=%lld operation_ms=%lld result=%s",
+             (long long)((acquired - started) / 1000),
+             (long long)((esp_timer_get_time() - acquired) / 1000), esp_err_to_name(result));
+    return result;
+}
 #undef RTC_SERIALIZED_CALL

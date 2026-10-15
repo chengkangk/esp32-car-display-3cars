@@ -5,11 +5,12 @@ from pathlib import Path
 from install_s3_sd_material import Installer
 
 parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--port',default='COM4')
 parser.add_argument('--output',type=Path,required=True)
 args=parser.parse_args()
 args.output.parent.mkdir(parents=True,exist_ok=True)
 with args.output.open('xb') as log:
-    client=Installer('COM4',log)
+    client=Installer(args.port,log)
     try:
         client.command('CARUSB QOIPREP','QOIPREP')
         deadline=time.monotonic()+900

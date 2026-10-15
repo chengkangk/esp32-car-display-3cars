@@ -109,7 +109,7 @@ void car_codec_bench(bool (*cancel)(void *), void *context) {
     std::atomic<bool> stop{false}; CarPack pack;
     jpeg_dec_handle_t full=nullptr,blocks=nullptr;
     jpeg_dec_config_t cfg=DEFAULT_JPEG_DEC_CONFIG();cfg.output_type=JPEG_PIXEL_FORMAT_RGB565_LE;
-    uint8_t *input=(uint8_t*)heap_caps_malloc(65536,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    uint8_t *input=(uint8_t*)heap_caps_malloc(131072,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     uint8_t *reference=(uint8_t*)heap_caps_aligned_alloc(16,raw_bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     uint8_t *output=(uint8_t*)heap_caps_aligned_alloc(16,raw_bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     uint8_t *rgb=(uint8_t*)heap_caps_malloc(pixels*3,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
@@ -123,7 +123,7 @@ void car_codec_bench(bool (*cancel)(void *), void *context) {
     ESP_LOGI("car_codec","CODEC BEGIN views=16 repeats=3 rgb565_output=1 internal_free=%u psram_free=%u",(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     for(unsigned view=0;ok && view<16 && !cancel(context);++view) {
         uint32_t index=view*pack.count()/16;size_t length=0;
-        ok=pack.readFrame(index,input,65536,length)==ESP_OK && decode_jpeg(full,input,length,reference,raw_bytes,nullptr);
+        ok=pack.readFrame(index,input,131072,length)==ESP_OK && decode_jpeg(full,input,length,reference,raw_bytes,nullptr);
         if(!ok)break;
         for(size_t i=0;i<pixels;++i) {
             uint16_t v=((uint16_t*)reference)[i];
@@ -138,7 +138,7 @@ void car_codec_bench(bool (*cancel)(void *), void *context) {
             for(unsigned order=0;ok && order<4;++order) {
                 unsigned mode=(order+repeat)%4;
                 int64_t start=esp_timer_get_time(); size_t n=mode<2?length:mode==2?size_t(qbytes):raw_bytes;
-                if(mode<2)ok=pack.readFrame(index,input,65536,length)==ESP_OK;
+                if(mode<2)ok=pack.readFrame(index,input,131072,length)==ESP_OK;
                 else ok=read_sample(mode==2?qpath:rpath,mode==2?q:output,n,block);
                 int64_t read=esp_timer_get_time()-start;start=esp_timer_get_time();
                 if(ok && mode<2)ok=decode_jpeg(mode==0?full:blocks,input,length,output,raw_bytes,mode==1?block:nullptr);

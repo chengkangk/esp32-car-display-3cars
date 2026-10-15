@@ -1,4 +1,4 @@
-"""Install the Settings hour/minute rollers and RTC manual-time API reproducibly."""
+"""Install the Settings calendar rollers and RTC manual-time API reproducibly."""
 from pathlib import Path
 import shutil
 import re
@@ -49,6 +49,12 @@ replace(rtc_h, 'esp_err_t rtc_service_get_last_error(void);', '''esp_err_t rtc_s
 
 /** Set local hour/minute, preserve today's date, reset seconds and update RTC/system. */
 esp_err_t rtc_service_set_hour_minute(uint8_t hour, uint8_t minute);''')
+replace(rtc_h, 'esp_err_t rtc_service_set_hour_minute(uint8_t hour, uint8_t minute);',
+        '''esp_err_t rtc_service_set_hour_minute(uint8_t hour, uint8_t minute);
+
+/** Set local calendar date, weekday (Sunday=0), hour and minute; reset seconds. */
+esp_err_t rtc_service_set_date_time(uint16_t year, uint8_t month, uint8_t day,
+                                    uint8_t weekday, uint8_t hour, uint8_t minute);''')
 rtc_c = components / 'rtc_service/rtc_service.c'
 replace(components / 'rtc_service/CMakeLists.txt',
         '        waveshare__pcf85063a',
@@ -65,7 +71,38 @@ replace(rtc_c, '''    const int64_t seconds = to_unix_seconds(time);
     const time_t epoch = mktime(&local);
     if (epoch == (time_t)-1) {''')
 if '// Serialized RTC service entrypoints' not in rtc_c.read_text(encoding='utf-8'):
-    replace(rtc_c, 'esp_err_t rtc_service_get_last_error(void)', (templates / 'rtc_set_hour_minute.inc').read_text(encoding='utf-8') + 'esp_err_t rtc_service_get_last_error(void)')
+    old_template = '''esp_err_t rtc_service_set_hour_minute(uint8_t hour, uint8_t minute)
+{
+    if (hour > 23 || minute > 59) return ESP_ERR_INVALID_ARG;
+    if (!s_status.initialized) return ESP_ERR_INVALID_STATE;
+    const time_t now = time(NULL);
+    struct tm local = {};
+    if (localtime_r(&now, &local) == NULL) return ESP_ERR_INVALID_STATE;
+    rtc_service_time_t selected = {
+        .year = (uint16_t)(local.tm_year + 1900),
+        .month = (uint8_t)(local.tm_mon + 1),
+        .day = (uint8_t)local.tm_mday,
+        .weekday = (uint8_t)local.tm_wday,
+        .hour = hour, .minute = minute, .second = 0,
+    };
+    if (!is_valid_time(&selected)) return ESP_ERR_INVALID_STATE;
+    const pcf85063a_datetime_t device_time = {
+        .year = to_component_year(selected.year), .month = selected.month,
+        .day = selected.day, .dotw = selected.weekday,
+        .hour = hour, .min = minute, .sec = 0,
+    };
+    esp_err_t result = pcf85063a_set_time_date(&s_rtc, device_time);
+    if (result == ESP_OK) result = set_system_time(&selected);
+    s_status.last_error = result;
+    if (result == ESP_OK) {
+        s_status.time = selected;
+        s_status.time_valid = true;
+    }
+    return result;
+}
+
+'''
+    replace(rtc_c, 'esp_err_t rtc_service_get_last_error(void)', old_template + 'esp_err_t rtc_service_get_last_error(void)')
 # A manual write and the resident periodic/SNTP sync must be one serialized
 # operation, otherwise a background sample can overwrite the user's selection.
 text = rtc_c.read_text(encoding='utf-8')
@@ -85,6 +122,19 @@ if '// Serialized RTC service entrypoints' not in text:
 else:
     # Refresh wrappers when the template changes, without re-renaming internals.
     text = text.split('// Serialized RTC service entrypoints', 1)[0].rstrip() + '\n' + (templates / 'rtc_serialized.inc').read_text(encoding='utf-8')
+if 'static esp_err_t rtc_internal_set_date_time(' not in text:
+    anchor = 'static esp_err_t rtc_internal_get_last_error(void)'
+    assert text.count(anchor) == 1, 'RTC internal function anchor changed'
+    new_api = (templates / 'rtc_set_date_time.inc').read_text(encoding='utf-8')
+    new_api = new_api.replace('esp_err_t rtc_service_set_date_time(', 'static esp_err_t rtc_internal_set_date_time(', 1)
+    text = text.replace(anchor, new_api + '\n' + anchor)
+text = text.replace('''                if (delta <= RTC_SYNC_THRESHOLD_SECONDS && delta >= -RTC_SYNC_THRESHOLD_SECONDS) {
+                    return ESP_OK;
+                }''', '''                if (delta <= RTC_SYNC_THRESHOLD_SECONDS && delta >= -RTC_SYNC_THRESHOLD_SECONDS) {
+                    s_status.time = current;
+                    s_status.time_valid = true;
+                    return ESP_OK;
+                }''')
 if text != rtc_c.read_text(encoding='utf-8'):
     rtc_c.write_text(text, encoding='utf-8')
-print('Settings Time rollers and RTC manual-time API ready')
+print('Settings calendar rollers and RTC manual-time API ready')

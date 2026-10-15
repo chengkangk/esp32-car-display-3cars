@@ -1,0 +1,50 @@
+[
+  {
+    "symbol": "car_launcher_icon",
+    "source": "assets/source/app-icons/car-display.png",
+    "source_sha256": "fe8c0c64787f5313557284ec8ae4921ab4aae648c60f32eba82a5b2634941bc6",
+    "width": 96,
+    "height": 96,
+    "bytes": 18432,
+    "encoding": "RGB565 little-endian",
+    "background_rgb": [
+      12,
+      18,
+      26
+    ],
+    "resize": "aspect-preserving pad",
+    "pixel_sha256": "bf582f48b01acb59926d75fcc04bb1e17abcdacfb96bd481757320bc64953c2e"
+  },
+  {
+    "symbol": "clock_launcher_icon",
+    "source": "assets/source/app-icons/clock.png",
+    "source_sha256": "c792508c9a8fa72dec2a342292ef1d5e55a63286202db84ab27aba703c3a7398",
+    "width": 96,
+    "height": 96,
+    "bytes": 18432,
+    "encoding": "RGB565 little-endian",
+    "background_rgb": [
+      12,
+      18,
+      26
+    ],
+    "resize": "aspect-preserving pad",
+    "pixel_sha256": "89c1af65a3325dc32deabf01e453f5936844b51ac0037b56ebaff504704dc84d"
+  },
+  {
+    "symbol": "settings_launcher_icon",
+    "source": "assets/source/app-icons/settings.png",
+    "source_sha256": "6f0e8e1e01d7544bd424596cf9a3fe1eb23852dcbe66e04f54974182b9ebc2eb",
+    "width": 96,
+    "height": 96,
+    "bytes": 18432,
+    "encoding": "RGB565 little-endian",
+    "background_rgb": [
+      12,
+      18,
+      26
+    ],
+    "resize": "aspect-preserving pad",
+    "pixel_sha256": "2fd26845272bfd1d2f58d0bc61ceb14a0ef1d9a52870894b4d9f4c41656e4973"
+  }
+]

@@ -16,7 +16,7 @@ struct Header {
     uint8_t reserved[24];
 };
 static_assert(sizeof(Header) == 64);
-constexpr size_t MAX_JPEG_BYTES = 65536;
+constexpr size_t MAX_JPEG_BYTES = 131072; // Matches the bounded playback input slots.
 constexpr uint32_t MAX_PACK_BYTES = 64 * 1024 * 1024;
 constexpr size_t READ_BUFFER_BYTES = 8192;
 }

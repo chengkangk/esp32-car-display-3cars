@@ -1,0 +1,11 @@
+{
+  "material_id": "car-3-720",
+  "source": "assets/source/car-3/frames/start.bip.16.1.jpg",
+  "source_sha256": "655100ac27ef80e4e461bd069686f84b88972ed7c570441f371471fee92e0e5f",
+  "width": 96,
+  "height": 96,
+  "bytes": 18432,
+  "encoding": "RGB565 little-endian",
+  "resize": "aspect-preserving pad",
+  "pixel_sha256": "971186cc771f086c9ba9caba8f36b660bb3217c3699ba804d9d129c91a04bc9e"
+}

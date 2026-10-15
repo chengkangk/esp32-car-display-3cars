@@ -1,7 +1,10 @@
 """Flash the temporary car-app profile only to the backed-up S3 V2 device."""
 import hashlib
 import argparse
+from contextlib import ExitStack
+import inspect
 import json
+import struct
 from pathlib import Path
 
 import esptool
@@ -13,6 +16,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sd-app-only", action="store_true", help="Update only the app; retain the existing partition table and all other data")
     parser.add_argument("--output-dir", type=Path, help="Keep this flash's independent logs and manifest here")
+    parser.add_argument("--port", default="COM4")
+    parser.add_argument("--backup-manifest", type=Path, help="Verified factory backup manifest for another S3 V2; requires --sd-app-only")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     build = root / "build-s3-app"
@@ -23,10 +28,36 @@ def main():
         artifacts = args.output_dir.resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
     backup = root / "backups/s3-v2-2026-10-11/factory-flash-16mb.bin"
-    if backup.stat().st_size != 0x1000000 or hashlib.sha256(backup.read_bytes()).hexdigest() != (
-        "06702a4d6926862473127efb1c38a9bc8e1d4087e79d4f031cc7b4e9321ea047"
-    ):
+    expected_mac = "44:bd:8d:78:c1:44"
+    backup_sha = "06702a4d6926862473127efb1c38a9bc8e1d4087e79d4f031cc7b4e9321ea047"
+    if args.backup_manifest:
+        if not args.sd_app_only:
+            raise SystemExit("Another device requires app-only flashing")
+        record = json.loads(args.backup_manifest.read_text(encoding="utf-8"))
+        if (record.get("board") != "ESP32-S3-Touch-AMOLED-1.8 V2" or
+                record.get("chip") != "ESP32-S3" or record.get("size_bytes") != 0x1000000 or
+                not record.get("device_digest_verified") or record.get("device_flash_written") is not False):
+            raise SystemExit("Unverified or incompatible device backup manifest")
+        backup_dir = args.backup_manifest.resolve().parent
+        backup = (backup_dir / record["file"]).resolve()
+        if not backup.is_relative_to(backup_dir):
+            raise SystemExit("Backup path escapes its manifest directory")
+        expected_mac, backup_sha = record["mac"], record["sha256"]
+    if backup.stat().st_size != 0x1000000 or hashlib.sha256(backup.read_bytes()).hexdigest() != backup_sha:
         raise SystemExit("Factory backup verification failed; refusing to flash")
+    if args.backup_manifest:
+        # Preserve the new board's factory partition table, bootloader and data.
+        data = backup.read_bytes()
+        partitions = {}
+        for position in range(0x8000, 0x8000 + 0xc00, 32):
+            magic, kind, subtype, offset, size, label, flags = struct.unpack_from("<HBBII16sI", data, position)
+            if magic != 0x50aa:
+                break
+            partitions[label.rstrip(b"\0").decode("ascii")] = (kind, subtype, offset, size)
+        factory = partitions.get("factory", ())
+        if (len(factory) != 4 or factory[:3] != (0, 0, 0x200000) or factory[3] < 0x680000 or
+                partitions.get("storage") != (1, 0x82, 0xa00000, 0x600000)):
+            raise SystemExit("Factory partition layout is incompatible with app-only flashing")
     inputs = [
         (0x0, build / "bootloader/bootloader.bin", 0x8000),
         (0x8000, build / "partition_table/partition-table.bin", 0x1000),
@@ -36,8 +67,9 @@ def main():
     ]
     if args.sd_app_only:
         inputs = [(0x200000, build / "s3_car_app.bin", 0x680000)]
-    manifest = {"board": "ESP32-S3-Touch-AMOLED-1.8 V2", "port": "COM4",
-                "expected_mac": "44:bd:8d:78:c1:44", "images": [],
+    manifest = {"board": "ESP32-S3-Touch-AMOLED-1.8 V2", "port": args.port,
+                "expected_mac": expected_mac, "images": [],
+                "factory_backup": str(backup), "factory_backup_sha256": backup_sha,
                 "factory_backup_verified": True, "whole_flash_erase": False}
     for offset, path, capacity in inputs:
         data = path.read_bytes()
@@ -48,21 +80,52 @@ def main():
     StubFlasher.set_stub_subdir("1")
     esp = None
     try:
-        esp = esptool.detect_chip(port="COM4", connect_mode="default-reset")
+        esp = esptool.detect_chip(port=args.port, connect_mode="default-reset")
         mac = ":".join(f"{byte:02x}" for byte in esp.read_mac())
         if esp.CHIP_NAME != "ESP32-S3" or mac != manifest["expected_mac"]:
             raise SystemExit("Unexpected chip or device MAC; refusing to flash")
         esp = esp.run_stub()
-        esptool.attach_flash(esp)
         if detect_flash_size(esp) != "16MB":
             raise SystemExit("Unexpected flash capacity; refusing to flash")
         esp.change_baud(921600)
         storage_md5 = esp.flash_md5sum(0xa00000, 0x600000).lower()
         preserved = [(0x0, 0x200000), (0x880000, 0x780000)] if args.sd_app_only else []
         before_hashes = [esp.flash_md5sum(offset, size).lower() for offset, size in preserved]
-        esptool.write_flash(esp, [(offset, str(path)) for offset, path, _ in inputs],
-                            flash_size="16MB", flash_mode="dio", flash_freq="80m",
-                            compress=True, no_progress=True, erase_all=False)
+        if args.backup_manifest:
+            backup_data = backup.read_bytes()
+            partition_md5 = hashlib.md5(backup_data[0x8000:0x9000]).hexdigest()
+            resource_md5 = hashlib.md5(backup_data[0xa00000:0x1000000]).hexdigest()
+            if esp.flash_md5sum(0x8000, 0x1000).lower() != partition_md5 or storage_md5 != resource_md5:
+                raise RuntimeError("Device partition table or resources differ from its factory backup")
+        # esptool 4.x accepts a CLI namespace; 5.x takes addr_data and options.
+        with ExitStack() as stack:
+            write_args = argparse.Namespace(
+                addr_filename=[
+                    (offset, stack.enter_context(path.open("rb")))
+                    for offset, path, _ in inputs
+                ],
+                flash_size="16MB", flash_mode="dio", flash_freq="80m",
+                compress=True, no_compress=False, no_stub=False,
+                erase_all=False, force=False, encrypt=False,
+                encrypt_files=None, ignore_flash_encryption_efuse_setting=False,
+            )
+            if "addr_data" in inspect.signature(esptool.write_flash).parameters:
+                esptool.write_flash(
+                    esp,
+                    write_args.addr_filename,
+                    flash_freq=write_args.flash_freq,
+                    flash_mode=write_args.flash_mode,
+                    flash_size=write_args.flash_size,
+                    compress=write_args.compress,
+                    no_compress=write_args.no_compress,
+                    erase_all=write_args.erase_all,
+                    force=write_args.force,
+                    encrypt=write_args.encrypt,
+                    encrypt_files=write_args.encrypt_files,
+                    ignore_flash_enc_efuse=write_args.ignore_flash_encryption_efuse_setting,
+                )
+            else:
+                esptool.write_flash(esp, write_args)
         if esp.flash_md5sum(0xa00000, 0x600000).lower() != storage_md5:
             raise RuntimeError("Manufacturer SPIFFS resources changed during flashing")
         after_hashes = [esp.flash_md5sum(offset, size).lower() for offset, size in preserved]

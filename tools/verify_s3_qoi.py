@@ -7,12 +7,13 @@ from pathlib import Path
 from install_s3_sd_material import Installer
 
 p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('--port', default='COM4')
 p.add_argument('--output', type=Path, required=True)
 p.add_argument('--expected-frames', type=int, default=720)
 a = p.parse_args()
 a.output.parent.mkdir(parents=True, exist_ok=True)
 with a.output.open('xb') as log:
-    client = Installer('COM4', log)
+    client = Installer(a.port, log)
     try:
         client.command('CARUSB QOICHECK', 'QOICHECK')
         deadline = time.monotonic() + 240

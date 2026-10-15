@@ -14,7 +14,7 @@ MAGIC = b"CARPK01\0"
 HEADER = struct.Struct("<8s8I24x")
 ENTRY = struct.Struct("<4I")
 BANK_BYTES = 7 * 1024 * 1024
-MAX_JPEG_BYTES = 64 * 1024
+MAX_JPEG_BYTES = 128 * 1024
 
 
 def validate_pack(data, capacity=BANK_BYTES, max_width=280, max_height=240):
