@@ -38,6 +38,13 @@ class Installer:
                     continue
                 status, name, number = match.groups()
                 if status == b"ERROR":
+                    # DATA validation rejects a damaged USB line before any
+                    # fwrite. Retry only if the board is still at this exact
+                    # chunk's starting offset; write/offset errors stay fatal.
+                    if (retry and operation == "DATA" and name == b"DATA" and
+                            int(number) == int(command.split()[2]) and attempt < 2):
+                        print(f"Retrying USB DATA at offset {int(number)} after validation rejection", flush=True)
+                        break
                     raise RuntimeError(f"Device rejected operation: {line.decode(errors='replace').strip()}")
                 if name.decode() == operation and (value is None or int(number) == value):
                     return int(number)

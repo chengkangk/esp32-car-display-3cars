@@ -11,6 +11,10 @@
 // checks metadata and each requested JPEG so opening a 38 MB pack stays quick.
 class CarPack {
 public:
+    // QOI companions can be larger than their JPEG source. Read them in
+    // bounded frames and keep enough pack room for 720 high-detail views.
+    static constexpr uint32_t QOI_MAX_PACK_BYTES = 96u * 1024u * 1024u;
+    static constexpr uint32_t QOI_MAX_FRAME_BYTES = 256u * 1024u;
     ~CarPack() { close(); }
     static std::atomic<bool> installing;
     esp_err_t open(const std::atomic<bool> &cancel,

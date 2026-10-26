@@ -16,8 +16,8 @@ struct Header {
     uint8_t reserved[24];
 };
 static_assert(sizeof(Header) == 64);
-constexpr size_t MAX_JPEG_BYTES = 131072; // Matches the bounded playback input slots.
-constexpr uint32_t MAX_PACK_BYTES = 64 * 1024 * 1024;
+constexpr size_t MAX_JPEG_BYTES = 131072; // JPEG frame limit; QOI has a separate bound.
+constexpr uint32_t MAX_JPEG_PACK_BYTES = 64 * 1024 * 1024;
 constexpr size_t READ_BUFFER_BYTES = 8192;
 }
 
@@ -84,7 +84,7 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     setvbuf(_file, nullptr, _IONBF, 0);
     if (fseek(_file, 0, SEEK_END) != 0) { close(); return ESP_FAIL; }
     const long size = ftell(_file);
-    if (size < 64 || size > MAX_PACK_BYTES) { close(); return ESP_ERR_INVALID_SIZE; }
+    if (size < 64 || size > CarPack::QOI_MAX_PACK_BYTES) { close(); return ESP_ERR_INVALID_SIZE; }
     _capacity = static_cast<uint32_t>(size);
     _sector_size = bsp_sdcard ? bsp_sdcard->csd.sector_size : 0;
     if (_sector_size && _sector_size <= READ_BUFFER_BYTES && READ_BUFFER_BYTES % _sector_size == 0) {
@@ -113,7 +113,8 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     }
     const uint32_t table_bytes = header.count * sizeof(Entry);
     const uint32_t payload_start = sizeof(header) + table_bytes;
-    if (header.total > _capacity || header.total > MAX_PACK_BYTES || payload_start > header.total ||
+    const uint32_t max_pack_bytes = qoi ? CarPack::QOI_MAX_PACK_BYTES : MAX_JPEG_PACK_BYTES;
+    if (header.total > _capacity || header.total > max_pack_bytes || payload_start > header.total ||
         header.total != _capacity) { close(); return ESP_ERR_INVALID_SIZE; }
     _entries.resize(header.count);
     result = read(sizeof(header), _entries.data(), table_bytes);
@@ -124,7 +125,8 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     for (uint32_t i = 0; i < header.count; ++i) {
         const Entry &entry = _entries[i];
         if (entry.index != i || entry.offset < previous_end || entry.offset > header.total ||
-            entry.size < (qoi ? 22u : 4u) || entry.size > (qoi ? 131072u : MAX_JPEG_BYTES) || entry.size > header.total - entry.offset) {
+            entry.size < (qoi ? 22u : 4u) || entry.size > (qoi ? CarPack::QOI_MAX_FRAME_BYTES : MAX_JPEG_BYTES) ||
+            entry.size > header.total - entry.offset) {
             close(); return ESP_ERR_INVALID_SIZE;
         }
         previous_end = entry.offset + entry.size;

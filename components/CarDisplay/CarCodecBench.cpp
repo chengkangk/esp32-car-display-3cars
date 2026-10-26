@@ -14,6 +14,7 @@
 #include <cstring>
 #include <unistd.h>
 #include <new>
+#include <cerrno>
 #define QOI_NO_STDIO
 #define QOI_IMPLEMENTATION
 #define QOI_MALLOC(n) heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -168,9 +169,13 @@ bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
     static_assert(sizeof(Header)==64 && sizeof(Entry)==16);
     const char *part="/sdcard/cars/frames.qoi.part", *final="/sdcard/cars/frames.qoipack", *previous="/sdcard/cars/frames.qoi.previous";
     std::atomic<bool> stop{false};CarPack source;
-    bool ok=source.open(stop)==ESP_OK && !source.qoi() && source.width()==448 && source.height()==368;
+    const esp_err_t source_result = source.open(stop);
+    bool ok=source_result==ESP_OK && !source.qoi() && source.width()==448 && source.height()==368;
+    if (!ok) ESP_LOGE("car_codec", "QOIPREP stage=source_open result=%s errno=%d", esp_err_to_name(source_result), errno);
+    const char *stage="allocate";
+    uint32_t attempted=UINT32_MAX, completed=0;
     constexpr size_t pixels=448*368, raw_bytes=pixels*2;
-    auto *input=(uint8_t*)heap_caps_malloc(131072,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    auto *input=(uint8_t*)heap_caps_malloc(CarPack::QOI_MAX_FRAME_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     auto *raw=(uint8_t*)heap_caps_aligned_alloc(16,raw_bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     auto *verify=(uint8_t*)heap_caps_aligned_alloc(16,raw_bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     auto *rgb=(uint8_t*)heap_caps_malloc(pixels*3,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
@@ -187,19 +192,43 @@ bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
     if(ok)ok=fwrite(&header,1,64,file)==64&&fwrite(table,sizeof(Entry),header.count,file)==header.count;
     ESP_LOGI("car_codec","QOIPREP BEGIN frames=%lu original_header_crc=%08lx",(unsigned long)header.count,(unsigned long)origin);
     for(uint32_t i=0;ok&&i<header.count&&!cancel(context);++i) {
+        attempted=i; stage="jpeg_read";
         size_t length=0;
-        ok=source.readFrame(i,input,131072,length)==ESP_OK&&decode_jpeg(decoder,input,length,raw,raw_bytes,nullptr);
+        const esp_err_t read_result=source.readFrame(i,input,131072,length);
+        ok=read_result==ESP_OK;
+        if (!ok) ESP_LOGE("car_codec", "QOIPREP frame=%lu stage=jpeg_read result=%s errno=%d", (unsigned long)i, esp_err_to_name(read_result), errno);
+        if (ok) {
+            stage="jpeg_decode"; ok=decode_jpeg(decoder,input,length,raw,raw_bytes,nullptr);
+            if (!ok) ESP_LOGE("car_codec", "QOIPREP frame=%lu stage=jpeg_decode jpeg_bytes=%u", (unsigned long)i, unsigned(length));
+        }
         if(!ok)break;
         for(size_t p=0;p<pixels;++p) {
             uint16_t v=((uint16_t*)raw)[p];rgb[p*3]=(v>>11)*255/31;rgb[p*3+1]=((v>>5)&63)*255/63;rgb[p*3+2]=(v&31)*255/31;
         }
+        stage="qoi_encode";
         qoi_desc desc{448,368,3,0};int length_q=0;auto*q=(uint8_t*)qoi_encode(rgb,&desc,&length_q);
-        ok=q&&length_q>=22&&length_q<=131072&&header.total+length_q<=64*1024*1024&&
-            car_qoi565(q,length_q,(uint16_t*)verify,448,368)&&!memcmp(verify,raw,raw_bytes);
+        if (!q || length_q < 22 || length_q > CarPack::QOI_MAX_FRAME_BYTES) {
+            ESP_LOGE("car_codec", "QOIPREP frame=%lu invalid_qoi_bytes=%d",
+                     (unsigned long)i, length_q);
+            ok = false;
+        } else if (header.total + static_cast<uint32_t>(length_q) > CarPack::QOI_MAX_PACK_BYTES) {
+            ESP_LOGE("car_codec", "QOIPREP frame=%lu pack_limit total=%lu next=%d",
+                     (unsigned long)i, (unsigned long)header.total, length_q);
+            ok = false;
+        } else if (!car_qoi565(q, length_q, (uint16_t *)verify, 448, 368) ||
+                   memcmp(verify, raw, raw_bytes)) {
+            ESP_LOGE("car_codec", "QOIPREP frame=%lu RGB565 verification failed",
+                     (unsigned long)i);
+            ok = false;
+        }
         if(ok) {
+            stage="qoi_write";
             table[i]={header.total,(uint32_t)length_q,esp_rom_crc32_le(0,q,length_q),i};
             header.payload_crc=esp_rom_crc32_le(header.payload_crc,q,length_q);
-            ok=write_data(file,q,length_q,staging);header.total+=length_q;
+            ok=write_data(file,q,length_q,staging);
+            if (ok) { header.total+=length_q; ++completed; }
+            else ESP_LOGE("car_codec", "QOIPREP frame=%lu stage=qoi_write offset=%lu bytes=%d position=%ld errno=%d ferror=%d",
+                (unsigned long)i, (unsigned long)header.total, length_q, ftell(file), errno, ferror(file));
         }
         heap_caps_free(q);
         if(i%60==59)ESP_LOGI("car_codec","QOIPREP progress=%lu/%lu bytes=%lu",(unsigned long)(i+1),(unsigned long)header.count,(unsigned long)header.total);
@@ -207,6 +236,7 @@ bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
     }
     ok=ok&&!cancel(context);
     if(ok) {
+        stage="finalize";
         header.table_crc=esp_rom_crc32_le(0,(uint8_t*)table,header.count*sizeof(Entry));
         header.header_crc=esp_rom_crc32_le(0,(uint8_t*)&header,sizeof(header));
         ok=fseek(file,0,SEEK_SET)==0&&fwrite(&header,1,64,file)==64&&
@@ -217,10 +247,12 @@ bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
     source.close();
     heap_caps_free(staging);
     CarPack check;
+    if(ok)stage="open_readback";
     if(ok)ok=check.open(stop,part)==ESP_OK&&check.qoi()&&check.originCrc()==origin;
     uint32_t payload_crc=0;
     for(uint32_t i=0;ok&&i<header.count&&!cancel(context);++i) {
-        size_t length=0;ok=check.readFrame(i,input,131072,length)==ESP_OK;
+        stage="readback"; attempted=i;
+        size_t length=0;ok=check.readFrame(i,input,CarPack::QOI_MAX_FRAME_BYTES,length)==ESP_OK;
         if(ok)payload_crc=esp_rom_crc32_le(payload_crc,input,length);
         vTaskDelay(1);
     }
@@ -231,7 +263,8 @@ bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
         if(exists){remove(previous);ok=rename(final,previous)==0;}
         if(ok&&rename(part,final)!=0){if(exists)rename(previous,final);ok=false;}
     }
-    if(!ok)remove(part);
+    if(!ok) ESP_LOGE("car_codec", "QOIPREP FAILURE stage=%s frame=%lu generated=%lu errno=%d cancelled=%u partial_retained=1 path=%s",
+        stage, (unsigned long)attempted, (unsigned long)completed, errno, cancel(context), part);
     ESP_LOGI("car_codec","QOIPREP END status=%s frames=%lu bytes=%lu payload_crc=%08lx all_rgb565_equal=%u readback_verified=%u",
         ok?"complete":"cancelled_or_error",(unsigned long)header.count,(unsigned long)header.total,(unsigned long)payload_crc,ok,ok);
     heap_caps_free(input);heap_caps_free(raw);heap_caps_free(verify);heap_caps_free(rgb);heap_caps_free(table);
@@ -241,7 +274,7 @@ bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
 bool car_qoi_verify(bool (*cancel)(void *), void *context) {
     std::atomic<bool> stop{false}; CarPack jpeg, qoi;
     constexpr size_t raw_bytes = 448 * 368 * 2;
-    auto *input = (uint8_t *)heap_caps_malloc(131072, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    auto *input = (uint8_t *)heap_caps_malloc(CarPack::QOI_MAX_FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     auto *expected = (uint16_t *)heap_caps_aligned_alloc(16, raw_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     auto *actual = (uint16_t *)heap_caps_aligned_alloc(16, raw_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     auto *previous = (uint16_t *)heap_caps_calloc(1, raw_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -257,7 +290,7 @@ bool car_qoi_verify(bool (*cancel)(void *), void *context) {
         size_t length = 0;
         ok = jpeg.readFrame(i, input, 131072, length) == ESP_OK &&
             decode_jpeg(decoder, input, length, (uint8_t *)expected, raw_bytes, nullptr) &&
-            qoi.readFrame(i, input, 131072, length) == ESP_OK;
+            qoi.readFrame(i, input, CarPack::QOI_MAX_FRAME_BYTES, length) == ESP_OK;
         CarDirtyBands bands;
         if (ok) {
             const bool plain = car_qoi565(input, length, actual, 448, 368);

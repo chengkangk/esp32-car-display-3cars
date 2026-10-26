@@ -26,7 +26,10 @@ tools/video-runtime/
 /number-year-m-d.rar
 /assets/source/car-3/
 /assets/source/app-icons/
+/assets/source/
 /assets/prepared/car-3-720/frames.carpack
+/assets/prepared/*/frames.carpack
+/assets/prepared/*/frames.qoipack
 /assets/source/material-2/
 /assets/source/animations-720/
 /assets/prepared/animations-720/frames.carpack
@@ -42,6 +45,9 @@ tools/video-runtime/
 /tools/s3_clock/date_font/
 /tools/s3_clock/imported/
 /tools/s3_clock/*.rgb565
+/tools/s3_clock/imported-previous-2026-10-26/
+/car-material/
+/.codex-remote-attachments/
 
 # Local credentials and private configuration.
 .env

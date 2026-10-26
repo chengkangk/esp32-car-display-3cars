@@ -27,7 +27,7 @@ extern const lv_image_dsc_t car_launcher_icon;
 
 namespace esp_brookesia::apps {
 namespace {
-constexpr size_t JPEG_CAPACITY = 131072; // bounded input for JPEG or QOI companion
+constexpr size_t FRAME_INPUT_CAPACITY = CarPack::QOI_MAX_FRAME_BYTES;
 constexpr size_t PIXEL_CAPACITY = 2 * 1024 * 1024;
 const char *TAG = "car_app";
 constexpr uint32_t SETTINGS_BG = 0x000000;
@@ -357,7 +357,7 @@ void CarDisplay::workerLoop()
     _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());
     uint8_t *input = nullptr;
     if (result == ESP_OK) {
-        input = static_cast<uint8_t *>(heap_caps_malloc(JPEG_CAPACITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        input = static_cast<uint8_t *>(heap_caps_malloc(FRAME_INPUT_CAPACITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (!input) result = ESP_ERR_NO_MEM;
     }
     if (result != ESP_OK) {
@@ -380,7 +380,7 @@ void CarDisplay::workerLoop()
     if (jpeg_dec_open(&config, &decoder) != JPEG_ERR_OK) {
         heap_caps_free(input); return;
     }
-    auto reader = std::make_unique<CarReadPipeline>(pack, input, JPEG_CAPACITY);
+    auto reader = std::make_unique<CarReadPipeline>(pack, input, FRAME_INPUT_CAPACITY);
     ESP_LOGI(TAG, "SD/decode overlap: %s; two bounded input slots", reader->start() ? "enabled" : "serial fallback");
     int64_t decode_estimate_us = 40000;
     unsigned storage_mode = 0;
@@ -405,7 +405,7 @@ void CarDisplay::workerLoop()
             if(pack.openPreferred(_stop)!=ESP_OK) break;
             _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());
             _epoch.fetch_add(1); _requested.store(_latest_requested.load());
-            reader = std::make_unique<CarReadPipeline>(pack, input, JPEG_CAPACITY); reader->start();
+            reader = std::make_unique<CarReadPipeline>(pack, input, FRAME_INPUT_CAPACITY); reader->start();
             storage_mode = 0;
             continue;
         }
@@ -415,7 +415,7 @@ void CarDisplay::workerLoop()
             if(result != ESP_OK) break;
             _using_qoi.store(pack.qoi());
             _epoch.fetch_add(1); _requested.store(_latest_requested.load());
-            reader = std::make_unique<CarReadPipeline>(pack,input,JPEG_CAPACITY);reader->start();
+            reader = std::make_unique<CarReadPipeline>(pack,input,FRAME_INPUT_CAPACITY);reader->start();
             storage_mode = mode;
             continue;
         }
@@ -537,7 +537,7 @@ void CarDisplay::workerLoop()
             reader.reset(); clear_cache(); freeFrame(frame); qoi_failed=true; _qoi_available.store(false);
             if(pack.open(_stop)!=ESP_OK) break;
             _using_qoi.store(false); _epoch.fetch_add(1); _requested.store(_latest_requested.load());
-            reader=std::make_unique<CarReadPipeline>(pack,input,JPEG_CAPACITY);reader->start();
+            reader=std::make_unique<CarReadPipeline>(pack,input,FRAME_INPUT_CAPACITY);reader->start();
             continue;
         }
         decode_us += esp_timer_get_time() - started;
