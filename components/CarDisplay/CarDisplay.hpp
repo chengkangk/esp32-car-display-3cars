@@ -90,7 +90,7 @@ private:
     std::atomic<Pending *> _pending{nullptr};
     portMUX_TYPE _comparison_lock = portMUX_INITIALIZER_UNLOCKED;
     Frame *_comparison_frame = nullptr; // weak pointer protected until retained
-    struct DirtyMemo { uint32_t epoch=UINT32_MAX, from=0, to=0; CarDirtyRegion region; };
+    struct DirtyMemo { uint32_t epoch=UINT32_MAX, from=0, to=0; CarDirtyPlan plan; };
     DirtyMemo _dirty_memo[16]; // worker-only, immutable pixels for each view/epoch
     unsigned _dirty_memo_next = 0;
     lv_image_dsc_t _display_image = {};

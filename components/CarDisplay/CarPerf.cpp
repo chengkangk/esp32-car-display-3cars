@@ -85,6 +85,19 @@ extern "C" void car_perf_motion_read(bool useful, bool reused) {
     else ++totals.motion_discards;
     portEXIT_CRITICAL(&mux);
 }
+extern "C" void car_perf_motion_drop(car_motion_drop_stage_t stage) {
+    portENTER_CRITICAL(&mux);
+    if (stage == CAR_MOTION_QUEUED) ++totals.motion_queue_discards;
+    else if (stage == CAR_MOTION_BEFORE_DECODE) ++totals.motion_decode_skips;
+    else ++totals.motion_late_discards;
+    portEXIT_CRITICAL(&mux);
+}
+extern "C" void car_perf_touch_read(bool useful, bool reused) {
+    portENTER_CRITICAL(&mux);
+    if (useful) { ++totals.touch_reads; if (reused) ++totals.touch_reuses; }
+    else ++totals.touch_discards;
+    portEXIT_CRITICAL(&mux);
+}
 extern "C" void car_perf_measure_begin(car_perf_stats_t *start) {
     portENTER_CRITICAL(&mux);
     memset(gaps, 0, sizeof(gaps)); memset(refreshes, 0, sizeof(refreshes));

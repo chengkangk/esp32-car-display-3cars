@@ -76,9 +76,13 @@ void CarDisplay::reportPerformance(const char *mode, const car_perf_stats_t *cut
         static_cast<unsigned long>(current.prefetches - _perf_previous.prefetches),
         static_cast<unsigned long>(current.prefetch_cancelled - _perf_previous.prefetch_cancelled), _using_qoi.load()?"QOI565":"JPEG");
     _perf_previous = current; _bench_report = now;
-    ESP_LOGI(TAG, "MOTION READ consumed=%lu reused=%lu obsolete=%lu",
+    ESP_LOGI(TAG, "MOTION READ consumed=%lu reused=%lu obsolete=%lu queued=%lu decode_skipped=%lu late=%lu",
         static_cast<unsigned long>(current.motion_reads), static_cast<unsigned long>(current.motion_reuses),
-        static_cast<unsigned long>(current.motion_discards));
+        static_cast<unsigned long>(current.motion_discards), static_cast<unsigned long>(current.motion_queue_discards),
+        static_cast<unsigned long>(current.motion_decode_skips), static_cast<unsigned long>(current.motion_late_discards));
+    ESP_LOGI(TAG, "TOUCH READ consumed=%lu reused=%lu obsolete=%lu",
+        static_cast<unsigned long>(current.touch_reads), static_cast<unsigned long>(current.touch_reuses),
+        static_cast<unsigned long>(current.touch_discards));
 }
 void CarDisplay::endBenchmark(bool completed)
 {
