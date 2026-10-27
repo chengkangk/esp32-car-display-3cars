@@ -56,13 +56,12 @@ constexpr bool fast_response_tests() {
 }
 static_assert(fast_response_tests(), "Fast signed reversal, neutral stop, 80 ms correction, remainder cancellation and reset");
 
-constexpr bool revised_speed_tests() {
+constexpr bool two_thirds_speed_tests() {
     CarMotionControl control; control.reset(0,720);
     if (control.speed(90) != 80 || control.speed(-90) != -80) return false;
-    if (control.speed(12) < 26.666 || control.speed(12) > 26.667) return false;
-    if (control.speed(7) < 13.333 || control.speed(7) > 13.334) return false;
+    if (control.speed(12) != 80.0 / 3.0 || control.speed(7) != 40.0 / 3.0) return false;
     for (int i=0; i<360; ++i) control.advance(90,0.025);
-    if (control.advance(0,0.025) != 0) return false; // Full turn in 9 seconds.
+    if (control.advance(0,0.025) != 0) return false; // Peak request completes a turn in 9 seconds.
     control.reset(98,720); control.reset(100,720); // Rebase from old target to shown view.
     if (control.advance(-17,0.025) != 101) return false;
     if (!car_motion_frame_allowed(0,719,720,80000) || !car_motion_frame_allowed(719,0,720,-80000)) return false;
@@ -70,4 +69,4 @@ constexpr bool revised_speed_tests() {
     if (car_motion_frame_allowed(100,99,720,0) || !car_motion_frame_allowed(100,100,720,0)) return false;
     return !car_motion_frame_allowed(0,0,0,0) && !car_motion_frame_allowed(720,0,720,1);
 }
-static_assert(revised_speed_tests(), "Original two-thirds gain/saturation, nine-second peak turn and frame-direction policy");
+static_assert(two_thirds_speed_tests(), "Two-thirds gain/saturation, nine-second peak turn and frame-direction policy");

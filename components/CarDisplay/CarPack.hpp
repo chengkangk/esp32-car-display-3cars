@@ -28,6 +28,7 @@ public:
     uint32_t count() const { return _count; }
     uint32_t width() const { return _width; }
     uint32_t height() const { return _height; }
+    uint32_t frameBytes(uint32_t index) const { return index < _entries.size() ? _entries[index].size : 0; }
 private:
     struct Entry { uint32_t offset, size, crc, index; };
     esp_err_t read(uint32_t offset, void *buffer, size_t length);

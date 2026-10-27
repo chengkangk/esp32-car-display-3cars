@@ -57,6 +57,8 @@ private:
     void tick();
     void releaseUi();
     void requestFrame(uint32_t index);
+    void queueFrameLocked(uint32_t index); // Caller holds _request_lock; no I/O or GUI calls.
+    void requestMotionFrame(uint32_t index, int32_t rate, uint32_t session, uint32_t epoch);
     void showControls(bool visible);
     void createControls(int width, int height);
     void updateModeControls();
@@ -86,6 +88,7 @@ private:
     std::atomic<uint32_t> _requested{0}, _count{0}, _epoch{0};
     std::atomic<uint32_t> _latest_requested{0};
     std::atomic<int> _prefetch_direction{1};
+    portMUX_TYPE _request_lock = portMUX_INITIALIZER_UNLOCKED;
     uint32_t _previous_request = UINT32_MAX;
     std::atomic<Pending *> _pending{nullptr};
     portMUX_TYPE _comparison_lock = portMUX_INITIALIZER_UNLOCKED;

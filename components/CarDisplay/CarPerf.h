@@ -26,9 +26,22 @@ void car_perf_motion_read(bool useful, bool reused);
 typedef enum { CAR_MOTION_QUEUED, CAR_MOTION_BEFORE_DECODE, CAR_MOTION_AFTER_DECODE } car_motion_drop_stage_t;
 void car_perf_motion_drop(car_motion_drop_stage_t stage);
 void car_perf_touch_read(bool useful, bool reused);
-typedef struct { uint32_t gap_p95_us, refresh_p95_us, samples, overflow; } car_perf_distribution_t;
+typedef struct {
+    uint32_t gap_p95_us, refresh_p95_us, samples, overflow;
+    uint32_t gap_p99_us, gap_max_us, gaps_over_80ms;
+} car_perf_distribution_t;
 void car_perf_measure_begin(car_perf_stats_t *start);
 void car_perf_measure_end(car_perf_distribution_t *out, car_perf_stats_t *end);
+typedef enum {
+    CAR_TRACE_SAMPLE = 1, CAR_TRACE_TARGET, CAR_TRACE_READ_BEGIN, CAR_TRACE_READ_END,
+    CAR_TRACE_DECODE, CAR_TRACE_PUBLISH, CAR_TRACE_GUI, CAR_TRACE_PANEL,
+    CAR_TRACE_DROP, CAR_TRACE_REPLACED, CAR_TRACE_FLUSH_BEGIN
+} car_trace_stage_t;
+void car_motion_trace_begin(uint32_t epoch);
+void car_motion_trace_stop(void);
+void car_motion_trace_record(car_trace_stage_t stage, uint32_t index, uint32_t epoch, uint32_t detail);
+// USB-task only: freeze a bounded snapshot, then print outside every GUI/ISR lock.
+void car_motion_trace_dump(void);
 #ifdef __cplusplus
 }
 #endif

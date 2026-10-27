@@ -156,16 +156,53 @@ public:
                     const std::atomic<uint32_t> &shown, const std::atomic<uint32_t> &target,
                     const std::atomic<int> &direction, const std::atomic<uint32_t> &current_epoch,
                     const std::atomic<bool> &cancel) {
+        return takeLatest(epoch, count, shown, target, direction, current_epoch, cancel, nullptr);
+    }
+    Slot *takeMotionLatest(uint32_t epoch, uint32_t count,
+                           const std::atomic<uint32_t> &shown, const std::atomic<uint32_t> &target,
+                           const std::atomic<int> &direction, const std::atomic<int32_t> &rate,
+                           const std::atomic<uint32_t> &current_epoch, const std::atomic<bool> &cancel) {
+        return takeLatest(epoch, count, shown, target, direction, current_epoch, cancel, &rate);
+    }
+private:
+    // Shared newest-demand scheduler. Only Motion adds a live stop/sign guard;
+    // Touch retains its exact-target/reversal policy and existing slot reuse.
+    Slot *takeLatest(uint32_t epoch, uint32_t count,
+                     const std::atomic<uint32_t> &shown, const std::atomic<uint32_t> &target,
+                     const std::atomic<int> &direction, const std::atomic<uint32_t> &current_epoch,
+                     const std::atomic<bool> &cancel, const std::atomic<int32_t> *motion_rate) {
+        const int32_t initial_rate = motion_rate ? motion_rate->load() : 0;
+        auto cancelled = [&]() {
+            const int32_t rate = motion_rate ? motion_rate->load() : 0;
+            return cancel.load() || current_epoch.load() != epoch ||
+                (motion_rate && (!rate || (rate > 0) != (initial_rate > 0)));
+        };
+        auto state = [&](uint32_t visible, uint32_t candidate, uint32_t wanted, int step) {
+            return motion_rate ? car_motion_read_state(visible, candidate, wanted, count, initial_rate) :
+                                 car_touch_read_state(visible, candidate, wanted, count, step);
+        };
+        auto count_read = [&](bool useful, bool reused) {
+            if (motion_rate) car_perf_motion_read(useful, reused);
+            else car_perf_touch_read(useful, reused);
+        };
+        if (cancelled()) {
+            clearHeld();
+            if (enabled_) pruneTouchJobs(UINT32_MAX, epoch);
+            return nullptr;
+        }
         if (!enabled_) {
-            if (cancel.load() || current_epoch.load() != epoch) return nullptr;
-            auto &s = slots_[0]; s.index = target.load(); s.epoch = epoch;
+            const uint32_t wanted = target.load();
+            if (motion_rate && state(shown.load(), wanted, wanted, 0) != 1) return nullptr;
+            auto &s = slots_[0]; s.index = wanted; s.epoch = epoch;
             read(s); return &s;
         }
         uint32_t queued_target = UINT32_MAX;
         while (!cancel.load()) {
-            if (current_epoch.load() != epoch) { clearHeld(); return nullptr; }
+            if (cancelled()) {
+                clearHeld(); pruneTouchJobs(UINT32_MAX, epoch); return nullptr;
+            }
             const uint32_t wanted = target.load(), visible = shown.load();
-            const int step = direction.load();
+            const int step = motion_rate ? (initial_rate > 0 ? -1 : 1) : direction.load();
             if (wanted != queued_target) {
                 // Remove only queued jobs. An in-flight FILE read retains its
                 // slot until ready; neither its metadata nor pixels are touched.
@@ -178,18 +215,18 @@ public:
             uint32_t best_progress = 0, future_progress = UINT32_MAX;
             for (int i = 0; i < 2; ++i) if (held_[i]) {
                 auto *candidate = held_[i];
-                const int state = candidate->epoch == epoch ?
-                    car_touch_read_state(visible, candidate->index, wanted, count, step) : -1;
-                if (state < 0) {
-                    car_perf_touch_read(false, false);
+                const int validity = candidate->epoch == epoch ?
+                    state(visible, candidate->index, wanted, step) : -1;
+                if (validity < 0) {
+                    count_read(false, false);
                     candidate->owned = false; held_[i] = nullptr; continue;
                 }
                 const uint32_t progress = car_touch_progress(visible, candidate->index, count, step);
-                if (state == 1 && (best < 0 || candidate->index == wanted ||
+                if (validity == 1 && (best < 0 || candidate->index == wanted ||
                     (held_[best]->index != wanted && progress > best_progress))) {
                     best = i; best_progress = progress;
                 }
-                if (state == 0) {
+                if (validity == 0) {
                     // Keep at most one future prediction, leaving a slot for
                     // current demand even when the finger stops or reverses.
                     if (future < 0 || progress < future_progress) {
@@ -203,16 +240,19 @@ public:
                 // Do not publish a less advanced ready frame on the next
                 // iteration while the GUI still has not presented this one.
                 for (auto &held : held_) if (held &&
-                    car_touch_read_state(visible, held->index, wanted, count, step) == 1) {
+                    state(visible, held->index, wanted, step) == 1) {
                     held->owned = false; held = nullptr;
                 }
-                car_perf_touch_read(true, selected->index != wanted); return selected;
+                count_read(true, selected->index != wanted); return selected;
             }
-            offer(wanted, epoch);
+            if (!motion_rate || state(visible, wanted, wanted, step) == 1) offer(wanted, epoch);
             if (xQueueReceive(ready_, &s, pdMS_TO_TICKS(5)) == pdTRUE) hold(s);
         }
-        clearHeld(); return nullptr;
+        clearHeld();
+        if (motion_rate) pruneTouchJobs(UINT32_MAX, epoch);
+        return nullptr;
     }
+public:
     void release(Slot *s) { if (s) s->owned = false; }
     ~CarReadPipeline() {
         stop_.store(true);
@@ -287,10 +327,12 @@ private:
     }
     void read(Slot &s) {
         const int64_t start = esp_timer_get_time();
+        car_motion_trace_record(CAR_TRACE_READ_BEGIN, s.index, s.epoch, pack_.frameBytes(s.index));
         s.length = 0;
         s.error = pack_.readFrame(s.index, s.data, capacity_, s.length);
         s.elapsed = esp_timer_get_time() - start;
         car_perf_read(s.elapsed, s.error == ESP_OK);
+        car_motion_trace_record(CAR_TRACE_READ_END, s.index, s.epoch, static_cast<uint32_t>(s.elapsed));
     }
     static void task(void *context) {
         auto &p = *static_cast<CarReadPipeline *>(context);

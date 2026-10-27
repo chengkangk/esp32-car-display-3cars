@@ -76,6 +76,14 @@ struct Fixture {
             return pipeline->takeMotion(index, 1, 720, shown, target, rate, epoch, stop);
         });
     }
+    std::future<CarReadPipeline::Slot *> startMotionLatest() {
+        return std::async(std::launch::async, [&] {
+            return pipeline->takeMotionLatest(1, 720, shown, target, direction, rate, epoch, stop);
+        });
+    }
+    CarReadPipeline::Slot *takeMotionLatest() {
+        auto pending = startMotionLatest(); return finishMotion(pending);
+    }
     CarReadPipeline::Slot *finishMotion(std::future<CarReadPipeline::Slot *> &pending) {
         if (pending.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
             stop.store(true); pending.wait();
@@ -104,3 +112,4 @@ extern "C" inline void car_perf_read(uint32_t, bool) {}
 extern "C" inline void car_perf_motion_read(bool, bool) {}
 extern "C" inline void car_perf_motion_drop(car_motion_drop_stage_t) {}
 extern "C" inline void car_perf_touch_read(bool, bool) {}
+extern "C" inline void car_motion_trace_record(car_trace_stage_t, uint32_t, uint32_t, uint32_t) {}

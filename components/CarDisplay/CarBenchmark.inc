@@ -30,16 +30,21 @@ bool CarDisplay::benchmark(unsigned mode)
             frame->image.data = frame->pixels;
         }
     }
+    portENTER_CRITICAL(&_request_lock);
     _bench_saved = _selected; _bench_saved_motion = _tilt.load();
-    _tilt.store(false); showControls(false); _epoch.fetch_add(1);
-    _bench_start = lv_tick_get(); _bench_report = 0; _bench_presented = false;
-    _bench_measure_start = 0;
-    _bench_cache_base.store(_selected); _bench_cache_offset = 0; _bench_cache_step = 1;
-    car_perf_snapshot(&_perf_start);
+    _epoch.fetch_add(1);
     _benchmark.store(mode);
     _tilt.store(mode >= 8);
     _motion_rate_milli.store(mode >= 8 ? (mode == 8 ? 40000 : 80000) : 0);
     _tilt_request.store(_selected);
+    portEXIT_CRITICAL(&_request_lock);
+    if (mode >= 8) car_motion_trace_begin(_epoch.load());
+    else car_motion_trace_stop();
+    showControls(false);
+    _bench_start = lv_tick_get(); _bench_report = 0; _bench_presented = false;
+    _bench_measure_start = 0;
+    _bench_cache_base.store(_selected); _bench_cache_offset = 0; _bench_cache_step = 1;
+    car_perf_snapshot(&_perf_start);
     lv_timer_set_period(_timer, mode >= 8 ? 16 : 1);
     lv_timer_set_period(lv_display_get_refr_timer(lv_display_get_default()), mode >= 8 ? 15 : 1);
     if (mode >= 2) requestFrame(_selected);
@@ -86,15 +91,19 @@ void CarDisplay::reportPerformance(const char *mode, const car_perf_stats_t *cut
 }
 void CarDisplay::endBenchmark(bool completed)
 {
+    portENTER_CRITICAL(&_request_lock);
     const unsigned mode = _benchmark.exchange(0);
+    if (mode) _tilt.store(false); // Reject real sensor submissions during restoration.
+    portEXIT_CRITICAL(&_request_lock);
     if (!mode) return;
+    car_motion_trace_stop();
     car_perf_stats_t current;
     car_perf_distribution_t timing{};
     if (_bench_measure_start) car_perf_measure_end(&timing, &current);
     else car_perf_snapshot(&current);
     if (_bench_report) reportPerformance(benchmarkName(mode), &current);
     const uint32_t measured_ms = _bench_measure_start ? lv_tick_get() - _bench_measure_start : 0;
-    ESP_LOGI(TAG, "PERF END mode=%s status=%s measured_ms=%lu total_completed=%lu errors=%lu gap_p95_us=%lu refresh_p95_us=%lu samples=%lu overflow=%lu internal_free=%lu largest_dma=%lu psram_free=%lu cache_hits=%lu cache_misses=%lu prefetches=%lu prefetch_cancelled=%lu",
+    ESP_LOGI(TAG, "PERF END mode=%s status=%s measured_ms=%lu total_completed=%lu errors=%lu gap_p95_us=%lu refresh_p95_us=%lu samples=%lu overflow=%lu internal_free=%lu largest_dma=%lu psram_free=%lu cache_hits=%lu cache_misses=%lu prefetches=%lu prefetch_cancelled=%lu gap_p99_us=%lu gap_max_us=%lu gaps_over_80ms=%lu",
         benchmarkName(mode), completed && measured_ms >= 15500 ? "complete" : "cancelled",
         static_cast<unsigned long>(measured_ms),
         static_cast<unsigned long>(_bench_measure_start ? current.frames - _perf_start.frames : 0),
@@ -107,13 +116,19 @@ void CarDisplay::endBenchmark(bool completed)
         static_cast<unsigned long>(_bench_measure_start ? current.cache_hits - _perf_start.cache_hits : 0),
         static_cast<unsigned long>(_bench_measure_start ? current.cache_misses - _perf_start.cache_misses : 0),
         static_cast<unsigned long>(_bench_measure_start ? current.prefetches - _perf_start.prefetches : 0),
-        static_cast<unsigned long>(_bench_measure_start ? current.prefetch_cancelled - _perf_start.prefetch_cancelled : 0));
-    _epoch.fetch_add(1); _selected = _bench_saved;
-    _motion_rate_milli.store(0);
+        static_cast<unsigned long>(_bench_measure_start ? current.prefetch_cancelled - _perf_start.prefetch_cancelled : 0),
+        static_cast<unsigned long>(timing.gap_p99_us), static_cast<unsigned long>(timing.gap_max_us),
+        static_cast<unsigned long>(timing.gaps_over_80ms));
     _stats_tick = lv_tick_get(); _displayed = 0;
     car_perf_snapshot(&_perf_previous);
+    portENTER_CRITICAL(&_request_lock);
+    _epoch.fetch_add(1); _selected = _bench_saved;
+    _motion_rate_milli.store(0);
     _tilt.store(_bench_saved_motion); _tilt_request.store(_selected); _tilt_anchor.store(_selected); _tilt_session.fetch_add(1);
+    queueFrameLocked(_selected);
+    portEXIT_CRITICAL(&_request_lock);
+    if (_signal) xSemaphoreGive(_signal);
     lv_timer_set_period(_timer, 16);
     lv_timer_set_period(lv_display_get_refr_timer(lv_display_get_default()), 15);
-    updateModeControls(); requestFrame(_selected);
+    updateModeControls();
 }

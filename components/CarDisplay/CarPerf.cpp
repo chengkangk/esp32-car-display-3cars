@@ -2,23 +2,28 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include <cstring>
+#include <cstdio>
+#include "CarMotionTrace.hpp"
 namespace {
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+portMUX_TYPE trace_mux = portMUX_INITIALIZER_UNLOCKED;
+CarMotionTrace motion_trace;
 car_perf_stats_t totals{};
 uint32_t strip_start = 0, submit_start = 0, refresh_start = 0;
 bool last_strip = false, refreshing = false;
 // 1 ms upper-bound buckets: no allocation, sorting or logs in the DMA ISR.
 uint16_t gaps[1024]{}, refreshes[1024]{};
 uint32_t last_frame = 0, gap_samples = 0, refresh_samples = 0, overflow = 0;
+uint32_t gap_max = 0, gaps_over_80ms = 0;
 bool measuring = false;
 void sample(uint16_t *hist, uint32_t us) {
     uint32_t bucket = (us + 999) / 1000;
     if (bucket > 1023) { bucket = 1023; ++overflow; }
     if (hist[bucket] < UINT16_MAX) ++hist[bucket];
 }
-uint32_t p95(const uint16_t *hist, uint32_t count) {
+uint32_t percentile(const uint16_t *hist, uint32_t count, unsigned percent) {
     if (!count) return 0;
-    const uint32_t rank = (count * 95 + 99) / 100;
+    const uint32_t rank = (count * percent + 99) / 100;
     uint32_t sum = 0;
     for (uint32_t i = 0; i < 1024; ++i) if ((sum += hist[i]) >= rank) return i * 1000;
     return 1023000;
@@ -41,7 +46,12 @@ extern "C" void car_perf_flush_begin(bool last, uint32_t pixels) {
 extern "C" void car_perf_flush_begin_at(bool last, uint32_t pixels, uint32_t start_us) {
     portENTER_CRITICAL(&mux);
     strip_start = start_us; last_strip = last;
-    if (!refreshing) { refresh_start = strip_start; refreshing = true; }
+    if (!refreshing) {
+        refresh_start = strip_start; refreshing = true;
+        portENTER_CRITICAL(&trace_mux);
+        motion_trace.record(start_us, CAR_TRACE_FLUSH_BEGIN, 0, motion_trace.epoch(), 0);
+        portEXIT_CRITICAL(&trace_mux);
+    }
     totals.bytes += pixels * 2;
     portEXIT_CRITICAL(&mux);
 }
@@ -60,9 +70,17 @@ extern "C" void car_perf_flush_done() {
         totals.refresh_us += end - refresh_start; ++totals.frames; refreshing = false;
         if (measuring) {
             sample(refreshes, end - refresh_start); ++refresh_samples;
-            if (last_frame) { sample(gaps, end - last_frame); ++gap_samples; }
+            if (last_frame) {
+                const uint32_t gap = end - last_frame;
+                sample(gaps, gap); ++gap_samples;
+                if (gap > gap_max) gap_max = gap;
+                if (gap > 80000) ++gaps_over_80ms;
+            }
             last_frame = end;
         }
+        portENTER_CRITICAL_ISR(&trace_mux);
+        motion_trace.record(end, CAR_TRACE_PANEL, 0, motion_trace.epoch(), 0);
+        portEXIT_CRITICAL_ISR(&trace_mux);
     }
     portEXIT_CRITICAL_ISR(&mux);
 }
@@ -102,6 +120,7 @@ extern "C" void car_perf_measure_begin(car_perf_stats_t *start) {
     portENTER_CRITICAL(&mux);
     memset(gaps, 0, sizeof(gaps)); memset(refreshes, 0, sizeof(refreshes));
     last_frame = gap_samples = refresh_samples = overflow = 0; measuring = true;
+    gap_max = gaps_over_80ms = 0;
     *start = totals;
     portEXIT_CRITICAL(&mux);
 }
@@ -112,6 +131,36 @@ extern "C" void car_perf_measure_end(car_perf_distribution_t *out, car_perf_stat
     // ISR no longer writes these histograms; only the GUI starts/ends a run.
     const uint32_t ngap = gap_samples, nrefresh = refresh_samples;
     out->samples = ngap; out->overflow = overflow;
+    out->gap_max_us = gap_max; out->gaps_over_80ms = gaps_over_80ms;
     portEXIT_CRITICAL(&mux);
-    out->gap_p95_us = p95(gaps, ngap); out->refresh_p95_us = p95(refreshes, nrefresh);
+    out->gap_p95_us = percentile(gaps, ngap, 95);
+    out->gap_p99_us = percentile(gaps, ngap, 99);
+    out->refresh_p95_us = percentile(refreshes, nrefresh, 95);
+}
+extern "C" void car_motion_trace_begin(uint32_t epoch) {
+    portENTER_CRITICAL(&trace_mux); motion_trace.begin(epoch); portEXIT_CRITICAL(&trace_mux);
+}
+extern "C" void car_motion_trace_stop() {
+    portENTER_CRITICAL(&trace_mux); motion_trace.stop(); portEXIT_CRITICAL(&trace_mux);
+}
+extern "C" void car_motion_trace_record(car_trace_stage_t stage, uint32_t index, uint32_t epoch, uint32_t detail) {
+    const uint32_t stamp = now();
+    portENTER_CRITICAL(&trace_mux);
+    motion_trace.record(stamp, stage, index, epoch, detail);
+    portEXIT_CRITICAL(&trace_mux);
+}
+extern "C" void car_motion_trace_dump() {
+    CarMotionTrace snapshot;
+    portENTER_CRITICAL(&trace_mux);
+    motion_trace.stop(); snapshot = motion_trace;
+    portEXIT_CRITICAL(&trace_mux);
+    printf("\nMTRACE BEGIN epoch=%lu count=%u captured=%u gap_us=%lu overwritten=%u\n",
+        (unsigned long)snapshot.epoch(), snapshot.size(), static_cast<unsigned>(snapshot.captured()),
+        (unsigned long)snapshot.gap(), snapshot.overwritten());
+    for (unsigned i = 0; i < snapshot.size(); ++i) {
+        const auto e = snapshot.event(i);
+        printf("MTRACE t=%lu stage=%lu index=%lu detail=%lu\n", (unsigned long)e.us,
+            (unsigned long)e.stage, (unsigned long)e.index, (unsigned long)e.detail);
+    }
+    printf("MTRACE END\n");
 }

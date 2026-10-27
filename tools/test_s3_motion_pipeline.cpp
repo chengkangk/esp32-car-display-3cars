@@ -1,5 +1,6 @@
 // Host C++17; -pthread -Itools/test_stubs/s3_read_pipeline.
 #include "test_s3_pipeline_fixture.hpp"
+#include "../components/CarDisplay/CarMotionTiming.hpp"
 using namespace car_pipeline_test;
 
 namespace {
@@ -72,6 +73,41 @@ void serial_fallback_and_wrap() {
     serial.shown.store(719); serial.target.store(1);
     serial.accept(serial.takeMotion(0), 0);
 }
+void timed_prediction_waits_for_real_demand() {
+    for (int32_t speed : {8000, 80000, 120000}) {
+        Fixture f;
+        f.rate.store(speed); f.target.store(99);
+        const auto prediction = car_motion_predict(99, 720, speed, 40000, 17000);
+        f.pipeline->offerMotion(prediction.index, 1, 720, 100, 99, speed);
+        f.disk.waitReads(1); f.disk.release(true);
+        // A completed predicted angle must not jump ahead of the real controller.
+        f.accept(f.takeMotion(99), 99);
+        f.target.store(prediction.index); f.accept(f.takeMotion(prediction.index), prediction.index);
+        require(f.disk.reads == std::vector<uint32_t>({prediction.index, 99}),
+                "Timed future prediction was displayed early, reread, or blocked current demand");
+    }
+}
+void lagging_decode_overlaps_current_demand() {
+    for (const int32_t speed : {120000, -120000}) {
+        Fixture f;
+        const uint32_t current = speed > 0 ? 99 : 101;
+        const uint32_t wanted = speed > 0 ? 96 : 104;
+        f.rate.store(speed); f.target.store(current);
+        f.disk.release(true);
+        auto *decoding = f.takeMotion(current);
+        require(decoding && decoding->index == current, "Missing current decode slot");
+        // A slow stage let new demand arrive while this slot is decoding.
+        // Its only free peer must read wanted, not a further predicted angle.
+        f.target.store(wanted);
+        const auto next = car_motion_next_input(current, wanted, 720, speed, 40000, 17000);
+        f.pipeline->offerMotion(next.index, 1, 720, f.shown.load(), wanted, speed);
+        f.waitReady(1);
+        f.accept(decoding, current);
+        f.accept(f.takeMotion(wanted), wanted);
+        require(f.disk.reads == std::vector<uint32_t>({current, wanted}),
+                "Speculative read delayed demand during a lagging decode");
+    }
+}
 }
 
 int main() {
@@ -79,8 +115,10 @@ int main() {
         reversal_cancels_queued_work(); neutral_epoch_and_stop();
         future_slots_reserve_current_demand(); newer_ready_drops_lagging_result();
         useful_prediction_is_preserved(); serial_fallback_and_wrap();
+        timed_prediction_waits_for_real_demand();
+        lagging_decode_overlaps_current_demand();
         std::cout << "PASS: Motion reversal, neutral/epoch/stop, in-flight ownership, Touch handoff, "
-                     "future-slot reservation/reuse, newest ready, prediction retention, serial/wrap\n";
+                     "future-slot reservation/reuse, newest ready, prediction retention, serial/wrap, timed prediction, demand overlap\n";
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << '\n'; return 1;
     }
