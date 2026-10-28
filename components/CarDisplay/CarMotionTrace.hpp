@@ -7,12 +7,12 @@ class CarMotionTrace {
 public:
     struct Event { uint32_t us = 0, index = 0, stage = 0, detail = 0; };
     static constexpr unsigned capacity = 128;
-    constexpr void begin(uint32_t epoch) {
+    constexpr void begin(uint32_t epoch, bool freeze_on_stall = true) {
         next_ = count_ = overwritten_ = last_panel_ = gui_index_ = 0;
         completed_ = requests_ = gap_ = 0;
         last_target_ = UINT32_MAX; threshold_ = 80000; direction_ = 0;
         captured_ = have_panel_ = gui_pending_ = flushing_car_ = false;
-        epoch_ = epoch; active_ = true;
+        epoch_ = epoch; freeze_on_stall_ = freeze_on_stall; active_ = true;
     }
     constexpr void stop() { active_ = false; }
     constexpr void record(uint32_t us, car_trace_stage_t stage, uint32_t index,
@@ -46,7 +46,7 @@ public:
                 requests_ >= 2 && gap > threshold_;
             detail = have_panel_ ? gap : 0;
             last_panel_ = us; have_panel_ = true; ++completed_; requests_ = 0;
-            if (stalled) { captured_ = true; gap_ = gap; }
+            if (stalled && freeze_on_stall_) { captured_ = true; gap_ = gap; }
         }
         events_[next_] = {us, index, static_cast<uint32_t>(stage), detail};
         next_ = (next_ + 1) % capacity;
@@ -69,4 +69,5 @@ private:
     uint32_t threshold_ = 80000, completed_ = 0, requests_ = 0, gap_ = 0;
     int direction_ = 0;
     bool active_ = false, captured_ = false, have_panel_ = false, gui_pending_ = false, flushing_car_ = false;
+    bool freeze_on_stall_ = true;
 };

@@ -11,7 +11,7 @@ bool CarDisplay::benchmark(unsigned mode)
         if (!getSystem()->sendAppEvent(&event)) return false;
     }
     if (!_root || _stop.load()) return false;
-    _inertia.cancel(); _dragging = false;
+    _inertia.cancel(); _dragging = false; _touch_trace.store(false);
     if (_benchmark.load()) endBenchmark();
     if (mode == 1 && !_ram[0]) {
         for (unsigned n = 0; n < 2; ++n) {
@@ -125,6 +125,8 @@ void CarDisplay::endBenchmark(bool completed)
     _epoch.fetch_add(1); _selected = _bench_saved;
     _motion_rate_milli.store(0);
     _tilt.store(_bench_saved_motion); _tilt_request.store(_selected); _tilt_anchor.store(_selected); _tilt_session.fetch_add(1);
+    _auto_tick = lv_tick_get(); _auto_next_request_tick = _auto_tick + (_auto_period_us.load() + 500) / 1000;
+    _auto_remainder = 0; _auto_pending_steps = 0;
     queueFrameLocked(_selected);
     portEXIT_CRITICAL(&_request_lock);
     if (_signal) xSemaphoreGive(_signal);

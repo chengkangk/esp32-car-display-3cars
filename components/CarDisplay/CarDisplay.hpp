@@ -14,6 +14,8 @@ class CarDisplay final : public systems::phone::App {
 public:
     static CarDisplay *requestInstance();
     bool materialInUse() const { return !_stopped.load(); }
+    bool beginTouchTrace(); // Caller holds the LVGL lock.
+    void endTouchTrace() { _touch_trace.store(false); }
     bool benchmark(unsigned mode); // Local USB, called with BSP/LVGL lock held.
     bool codecBenchmark(bool prepare = false, bool verify = false) {
         if (_stopped.load() || _benchmark.load() || _codec_requested.load() || _codec_running.load()) return false;
@@ -63,6 +65,7 @@ private:
     void createControls(int width, int height);
     void updateModeControls();
     void selectMotion(bool motion);
+    void setAutoDirection(int direction);
     void endBenchmark(bool completed = false);
     void reportPerformance(const char *mode, const car_perf_stats_t *cutoff = nullptr);
     std::atomic<unsigned> _benchmark{0};
@@ -80,10 +83,12 @@ private:
     SemaphoreHandle_t _signal = nullptr;
     QueueHandle_t _recycled = nullptr;
     std::atomic<bool> _stop{false}, _stopped{true}, _paused{false};
+    std::atomic<bool> _touch_trace{false};
     std::atomic<bool> _tilt{false}, _motion_stopped{true};
     std::atomic<uint32_t> _tilt_anchor{0}, _tilt_request{0}, _tilt_session{0};
     std::atomic<int32_t> _motion_rate_milli{0};
     std::atomic<uint32_t> _motion_presented_view{0};
+    std::atomic<uint32_t> _presented_epoch{UINT32_MAX};
     std::atomic<esp_err_t> _motion_error{ESP_OK};
     std::atomic<uint32_t> _requested{0}, _count{0}, _epoch{0};
     std::atomic<uint32_t> _latest_requested{0};
@@ -91,6 +96,7 @@ private:
     portMUX_TYPE _request_lock = portMUX_INITIALIZER_UNLOCKED;
     uint32_t _previous_request = UINT32_MAX;
     std::atomic<Pending *> _pending{nullptr};
+    portMUX_TYPE _pending_lock = portMUX_INITIALIZER_UNLOCKED;
     portMUX_TYPE _comparison_lock = portMUX_INITIALIZER_UNLOCKED;
     Frame *_comparison_frame = nullptr; // weak pointer protected until retained
     struct DirtyMemo { uint32_t epoch=UINT32_MAX, from=0, to=0; CarDirtyPlan plan; };
@@ -110,6 +116,13 @@ private:
     std::atomic<bool> _controls_visible{false};
     bool _ui_was_gated = false;
     bool _dragging = false, _gesture_moved = false;
+    bool _auto_running = false;
+    int _auto_direction = 1; // Right swipe direction (counterclockwise) until changed.
+    uint32_t _auto_tick = 0, _auto_remainder = 0;
+    uint32_t _auto_next_request_tick = 0, _auto_pending_steps = 0;
+    std::atomic<uint32_t> _auto_period_us{40000};
+    std::atomic<uint32_t> _auto_panel_period_us{40000};
+    uint32_t _auto_panel_count = 0, _auto_panel_tick_us = 0;
     CarTouchInertia _inertia;
     int32_t _last_x = 0, _press_x = 0, _press_y = 0, _drag_pixels = 0;
 };

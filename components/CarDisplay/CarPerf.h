@@ -20,6 +20,7 @@ void car_perf_flush_failed(void);
 void car_perf_flush_submit(uint32_t rotate_us);
 void car_perf_flush_done(void);
 void car_perf_snapshot(car_perf_stats_t *out);
+void car_perf_panel_snapshot(uint32_t *frames, uint32_t *last_panel_us);
 void car_perf_cache(bool hit);
 void car_perf_prefetch(bool cancelled);
 void car_perf_motion_read(bool useful, bool reused);
@@ -38,6 +39,7 @@ typedef enum {
     CAR_TRACE_DROP, CAR_TRACE_REPLACED, CAR_TRACE_FLUSH_BEGIN
 } car_trace_stage_t;
 void car_motion_trace_begin(uint32_t epoch);
+void car_touch_trace_begin(uint32_t epoch);
 void car_motion_trace_stop(void);
 void car_motion_trace_record(car_trace_stage_t stage, uint32_t index, uint32_t epoch, uint32_t detail);
 // USB-task only: freeze a bounded snapshot, then print outside every GUI/ISR lock.

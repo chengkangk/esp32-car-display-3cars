@@ -66,3 +66,17 @@ constexpr bool gui_can_advance_during_previous_dma() {
     return t.event(t.size()-1).index == 2 && t.event(t.size()-1).detail == 20;
 }
 static_assert(gui_can_advance_during_previous_dma(), "Latch car index at first flush, preserve pending GUI during prior final DMA");
+constexpr bool touch_trace_does_not_freeze() {
+    CarMotionTrace t; t.begin(1, false);
+    uint32_t us = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+        t.record(us + 1, CAR_TRACE_TARGET, i * 2, 1, 120000);
+        t.record(us + 2, CAR_TRACE_TARGET, i * 2 + 1, 1, 120000);
+        t.record(us + 3, CAR_TRACE_GUI, i, 1, 2);
+        t.record(us + 4, CAR_TRACE_FLUSH_BEGIN, 0, 1, 0);
+        us += i == 7 ? 120000 : 40000;
+        t.record(us, CAR_TRACE_PANEL, 0, 1, 0);
+    }
+    return !t.captured() && t.event(t.size() - 1).stage == CAR_TRACE_PANEL;
+}
+static_assert(touch_trace_does_not_freeze(), "On-demand Touch trace keeps its rolling window");

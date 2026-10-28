@@ -14,6 +14,7 @@ bool last_strip = false, refreshing = false;
 // 1 ms upper-bound buckets: no allocation, sorting or logs in the DMA ISR.
 uint16_t gaps[1024]{}, refreshes[1024]{};
 uint32_t last_frame = 0, gap_samples = 0, refresh_samples = 0, overflow = 0;
+uint32_t latest_panel_us = 0;
 uint32_t gap_max = 0, gaps_over_80ms = 0;
 bool measuring = false;
 void sample(uint16_t *hist, uint32_t us) {
@@ -68,6 +69,7 @@ extern "C" void car_perf_flush_done() {
     const uint32_t end = now(); totals.transfer_us += end - submit_start; ++totals.strips;
     if (last_strip) {
         totals.refresh_us += end - refresh_start; ++totals.frames; refreshing = false;
+        latest_panel_us = end;
         if (measuring) {
             sample(refreshes, end - refresh_start); ++refresh_samples;
             if (last_frame) {
@@ -86,6 +88,11 @@ extern "C" void car_perf_flush_done() {
 }
 extern "C" void car_perf_snapshot(car_perf_stats_t *out) {
     portENTER_CRITICAL(&mux); *out = totals; portEXIT_CRITICAL(&mux);
+}
+extern "C" void car_perf_panel_snapshot(uint32_t *frames, uint32_t *last_panel_us) {
+    portENTER_CRITICAL(&mux);
+    *frames = totals.frames; *last_panel_us = latest_panel_us;
+    portEXIT_CRITICAL(&mux);
 }
 extern "C" void car_perf_cache(bool hit) {
     portENTER_CRITICAL(&mux);
@@ -139,6 +146,9 @@ extern "C" void car_perf_measure_end(car_perf_distribution_t *out, car_perf_stat
 }
 extern "C" void car_motion_trace_begin(uint32_t epoch) {
     portENTER_CRITICAL(&trace_mux); motion_trace.begin(epoch); portEXIT_CRITICAL(&trace_mux);
+}
+extern "C" void car_touch_trace_begin(uint32_t epoch) {
+    portENTER_CRITICAL(&trace_mux); motion_trace.begin(epoch, false); portEXIT_CRITICAL(&trace_mux);
 }
 extern "C" void car_motion_trace_stop() {
     portENTER_CRITICAL(&trace_mux); motion_trace.stop(); portEXIT_CRITICAL(&trace_mux);

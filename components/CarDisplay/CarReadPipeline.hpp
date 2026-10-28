@@ -45,14 +45,24 @@ public:
         }
         return false;
     }
-    Slot *take(uint32_t index, uint32_t epoch, const std::atomic<bool> &cancel) {
+    Slot *take(uint32_t index, uint32_t epoch, const std::atomic<bool> &cancel,
+               const std::atomic<uint32_t> *current_epoch = nullptr,
+               const std::atomic<int32_t> *rate = nullptr, int32_t initial_rate = 0,
+               const std::atomic<uint32_t> *requested = nullptr) {
         clearHeld(); // Mode/epoch changed: the exact-demand path owns no held slots.
+        auto cancelled = [&]() {
+            const int32_t current_rate = rate ? rate->load() : 0;
+            return cancel.load() || (current_epoch && current_epoch->load() != epoch) ||
+                (rate && (!current_rate || (current_rate > 0) != (initial_rate > 0))) ||
+                (requested && requested->load() != UINT32_MAX && requested->load() != index);
+        };
+        if (cancelled()) return nullptr;
         if (!enabled_) {
             auto &s = slots_[0]; s.index = index; s.epoch = epoch;
             read(s); return &s;
         }
         offer(index, epoch);
-        while (!cancel.load()) {
+        while (!cancelled()) {
             Slot *s = nullptr;
             if (xQueueReceive(ready_, &s, pdMS_TO_TICKS(10)) != pdTRUE) continue;
             if (s->index == index && s->epoch == epoch) return s;

@@ -78,12 +78,33 @@ void serial_neutral_and_wrap() {
     f.rate.store(120000); f.shown.store(0); f.target.store(719); f.accept(f.takeMotionLatest(), 719);
     f.rate.store(-120000); f.target.store(1); f.accept(f.takeMotionLatest(), 1);
 }
+void auto_prefetch_wait_cancels_without_losing_slots() {
+    for (unsigned reason = 0; reason < 4; ++reason) {
+        Fixture f;
+        std::atomic<uint32_t> requested{UINT32_MAX};
+        const unsigned waits = test_blocking_queue_waits.load();
+        auto pending = std::async(std::launch::async, [&] {
+            return f.pipeline->take(99, 1, f.stop, &f.epoch, &f.rate, 40000, &requested);
+        });
+        f.disk.waitReads(1); f.waitConsumer(waits);
+        if (reason == 0) f.rate.store(0); // pause
+        if (reason == 1) f.rate.store(-40000); // reverse
+        if (reason == 2) f.epoch.store(2); // mode/epoch change
+        if (reason == 3) requested.store(103); // new live demand takes priority
+        require(f.finishMotion(pending) == nullptr, "Auto prefetch wait did not cancel");
+        f.rate.store(-40000); f.epoch.store(2); f.target.store(103); f.direction.store(1);
+        f.disk.release(true);
+        auto *s = f.pipeline->takeTouch(2, 720, f.shown, f.target, f.direction, f.epoch, f.stop);
+        f.accept(s, 103);
+    }
+}
 }
 int main() {
     try {
         queued_old_work_is_replaced(); cancellation_and_touch_handoff();
         future_inputs_do_not_starve_demand(); newest_ready_preserves_progress();
         equivalent_touch_and_motion_streams(); serial_neutral_and_wrap();
+        auto_prefetch_wait_cancels_without_losing_slots();
         std::cout << "PASS: shared latest Motion/Touch stream parity, queued replacement, live ownership, cancellation, future slots and wrap\n";
     } catch (const std::exception &error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }
