@@ -22,3 +22,16 @@ constexpr int car_touch_read_state(uint32_t shown, uint32_t candidate,
     if (demand > count / 2 || progress > count / 2) return -1;
     return progress <= demand ? 1 : 0;
 }
+
+// A useful intermediate result must not replace a more advanced pending view.
+// Compare against the current direction/target, never a stale direction snapshot.
+constexpr bool car_touch_keep_pending(uint32_t shown, uint32_t pending,
+                                      uint32_t incoming, uint32_t target,
+                                      uint32_t count, int direction) {
+    if (car_touch_read_state(shown, pending, target, count, direction) != 1) return false;
+    if (incoming == target) return false;
+    if (pending == target) return true;
+    if (car_touch_read_state(shown, incoming, target, count, direction) != 1) return true;
+    return car_touch_progress(shown, pending, count, direction) >
+           car_touch_progress(shown, incoming, count, direction);
+}

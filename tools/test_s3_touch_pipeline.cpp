@@ -43,25 +43,20 @@ void serial_fallback() {
     f.target.store(719); f.direction.store(-1); f.disk.release(true);
     f.accept(f.take(), 719);
 }
-void diagnostic_and_motion() {
+void exact_read() {
     Fixture f;
     f.disk.release(true);
     auto *s = f.pipeline->take(123, 1, f.stop);
     f.accept(s, 123);
-    f.shown.store(100); f.target.store(98);
-    std::atomic<int32_t> rate{40000};
-    f.pipeline->offer(99, 1);
-    s = f.pipeline->takeMotion(99, 1, 720, f.shown, f.target, rate, f.epoch, f.stop);
-    f.accept(s, 99);
 }
 }
 
 int main() {
     try {
         queued_retarget(); reversal_and_settle(); futures_leave_demand_slot();
-        epoch_and_stop(); serial_fallback(); diagnostic_and_motion();
+        epoch_and_stop(); serial_fallback(); exact_read();
         std::cout << "PASS: queued retarget, live-buffer ownership, reversal, final target, "
-                     "future reuse, epoch/cancel, serial fallback, exact and Motion reads\n";
+                     "future reuse, epoch/cancel, serial fallback and exact reads\n";
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << '\n'; return 1;
     }

@@ -6,6 +6,10 @@ extern "C" {
 #endif
 typedef struct {
     uint64_t read_us, jpeg_us, transfer_us, rotate_us, refresh_us, bytes;
+    uint64_t storage_seek_us, storage_io_us, storage_copy_us, storage_crc_us, storage_bytes;
+    uint32_t storage_frames, storage_calls, storage_errors;
+    uint32_t storage_read_max_us;
+    uint32_t work_read_rejected, work_decode_rejected, work_duplicate, work_replaced, work_gui_rejected;
     uint32_t reads, decodes, strips, frames, errors;
     uint32_t cache_hits, cache_misses, prefetches, prefetch_cancelled;
     uint32_t motion_reads, motion_reuses, motion_discards;
@@ -13,6 +17,11 @@ typedef struct {
     uint32_t touch_reads, touch_reuses, touch_discards;
 } car_perf_stats_t;
 void car_perf_read(uint32_t us, bool ok);
+// 0: read rejected, 1: decoded result rejected, 2: duplicate,
+// 3: pending replaced, 4: GUI rejected. Cumulative normal-playback work counts.
+void car_perf_work(unsigned reason);
+void car_perf_storage(uint32_t seek_us, uint32_t io_us, uint32_t copy_us,
+                      uint32_t crc_us, uint32_t bytes, uint32_t calls, bool ok);
 void car_perf_jpeg(uint32_t us, bool ok);
 void car_perf_flush_begin(bool last, uint32_t pixels);
 void car_perf_flush_begin_at(bool last, uint32_t pixels, uint32_t start_us);

@@ -6,6 +6,7 @@
 #include "lvgl.h"
 #include "CarPerf.h"
 #include "CarTouchInertia.hpp"
+#include "CarAutoSchedule.hpp"
 #include "CarDirtyRegion.hpp"
 #include "systems/phone/esp_brookesia_phone_app.hpp"
 
@@ -41,7 +42,6 @@ private:
         size_t capacity = 0;
         CarDisplay *owner = nullptr;
         std::atomic<uint32_t> references{1};
-        uint32_t auto_generation = 0, auto_deadline = 0;
     };
     static void workerTask(void *context);
     static void motionTask(void *context);
@@ -67,8 +67,7 @@ private:
     void updateModeControls();
     void selectMotion(bool motion);
     void setAutoDirection(int direction);
-    void resetAutoTimeline(); // GUI caller; invalidates all prepared Auto frames.
-    void clearAutoFrames();
+    void resetAutoInput(); // GUI caller; restart from the displayed view.
     void endBenchmark(bool completed = false);
     void reportPerformance(const char *mode, const car_perf_stats_t *cutoff = nullptr);
     std::atomic<unsigned> _benchmark{0};
@@ -121,16 +120,7 @@ private:
     bool _dragging = false, _gesture_moved = false;
     bool _auto_running = false;
     int _auto_direction = 1; // Right swipe direction (counterclockwise) until changed.
-    uint32_t _auto_tick = 0, _auto_remainder = 0;
-    uint32_t _auto_next_request_tick = 0, _auto_pending_steps = 0;
-    std::atomic<uint32_t> _auto_period_us{40000};
-    std::atomic<uint32_t> _auto_panel_period_us{40000};
-    uint32_t _auto_panel_count = 0, _auto_panel_tick_us = 0;
-    std::atomic<uint32_t> _auto_generation{0};
-    uint32_t _auto_anchor_tick = 0, _auto_anchor_view = 0, _auto_prepare_tick = 0;
-    uint32_t _auto_cadence_ms = 48; // Protected with the timeline by _request_lock.
-    Pending *_auto_frames[3] = {}; // Protected by _pending_lock; owns references.
-    unsigned _auto_frame_count = 0;
+    CarAutoControl _auto_control; // GUI-only constant-speed target producer.
     CarTouchInertia _inertia;
     int32_t _last_x = 0, _press_x = 0, _press_y = 0, _drag_pixels = 0;
 };

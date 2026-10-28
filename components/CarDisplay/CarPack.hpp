@@ -34,6 +34,8 @@ private:
     esp_err_t read(uint32_t offset, void *buffer, size_t length);
     FILE *_file = nullptr;
     uint8_t *_read_buffer = nullptr;
+    size_t _read_buffer_bytes = 0;
+    uint32_t _seek_us = 0, _io_us = 0, _copy_us = 0, _io_calls = 0;
     uint32_t _sector_size = 0, _file_position = UINT32_MAX;
     storage_service_lease_t _lease = {};
     std::vector<Entry> _entries;

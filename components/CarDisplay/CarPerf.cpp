@@ -31,9 +31,31 @@ uint32_t percentile(const uint16_t *hist, uint32_t count, unsigned percent) {
 }
 uint32_t now() { return static_cast<uint32_t>(esp_timer_get_time()); }
 }
+extern "C" void car_perf_storage(uint32_t seek_us, uint32_t io_us, uint32_t copy_us,
+                                  uint32_t crc_us, uint32_t bytes, uint32_t calls, bool ok) {
+    portENTER_CRITICAL(&mux);
+    totals.storage_seek_us += seek_us; totals.storage_io_us += io_us;
+    totals.storage_copy_us += copy_us; totals.storage_crc_us += crc_us;
+    totals.storage_bytes += bytes; totals.storage_calls += calls; ++totals.storage_frames;
+    if (!ok) ++totals.storage_errors;
+    const uint32_t elapsed = seek_us + io_us + copy_us + crc_us;
+    if (elapsed > totals.storage_read_max_us) totals.storage_read_max_us = elapsed;
+    portEXIT_CRITICAL(&mux);
+}
 extern "C" void car_perf_read(uint32_t us, bool ok) {
     portENTER_CRITICAL(&mux); totals.read_us += us; ++totals.reads;
     if (!ok) ++totals.errors;
+    portEXIT_CRITICAL(&mux);
+}
+extern "C" void car_perf_work(unsigned reason) {
+    portENTER_CRITICAL(&mux);
+    switch (reason) {
+    case 0: ++totals.work_read_rejected; break;
+    case 1: ++totals.work_decode_rejected; break;
+    case 2: ++totals.work_duplicate; break;
+    case 3: ++totals.work_replaced; break;
+    case 4: ++totals.work_gui_rejected; break;
+    }
     portEXIT_CRITICAL(&mux);
 }
 extern "C" void car_perf_jpeg(uint32_t us, bool ok) {
@@ -173,4 +195,21 @@ extern "C" void car_motion_trace_dump() {
             (unsigned long)e.stage, (unsigned long)e.index, (unsigned long)e.detail);
     }
     printf("MTRACE END\n");
+    // Lifetime counters survive ring overwrites. Subtract two snapshots for a
+    // full normal-playback window; max is lifetime, not a window percentile.
+    car_perf_stats_t storage{};
+    car_perf_snapshot(&storage);
+    printf("PROFILE snapshot_us=%lu panel_completed=%lu decodes=%lu touch_read_discarded=%lu prefetches=%lu prefetch_cancelled=%lu\n",
+        (unsigned long)now(), (unsigned long)storage.frames, (unsigned long)storage.decodes,
+        (unsigned long)storage.touch_discards, (unsigned long)storage.prefetches,
+        (unsigned long)storage.prefetch_cancelled);
+    printf("STORAGE lifetime frames=%lu calls=%lu bytes=%llu seek_us=%llu io_us=%llu copy_us=%llu crc_us=%llu max_sum_us=%lu errors=%lu\n",
+        (unsigned long)storage.storage_frames, (unsigned long)storage.storage_calls,
+        storage.storage_bytes, storage.storage_seek_us, storage.storage_io_us,
+        storage.storage_copy_us, storage.storage_crc_us,
+        (unsigned long)storage.storage_read_max_us, (unsigned long)storage.storage_errors);
+    printf("WORK lifetime read_rejected=%lu decode_rejected=%lu duplicate=%lu replaced=%lu gui_rejected=%lu\n",
+        (unsigned long)storage.work_read_rejected, (unsigned long)storage.work_decode_rejected,
+        (unsigned long)storage.work_duplicate, (unsigned long)storage.work_replaced,
+        (unsigned long)storage.work_gui_rejected);
 }

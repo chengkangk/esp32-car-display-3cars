@@ -66,33 +66,17 @@ struct Fixture {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         while (test_blocking_queue_waits.load() == previous_waits) {
             if (std::chrono::steady_clock::now() >= deadline) {
-                stop.store(true); require(false, "Motion consumer did not enter its wait loop");
+                stop.store(true); require(false, "Pipeline consumer did not enter its wait loop");
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
-    std::future<CarReadPipeline::Slot *> startMotion(uint32_t index) {
-        return std::async(std::launch::async, [&, index] {
-            return pipeline->takeMotion(index, 1, 720, shown, target, rate, epoch, stop);
-        });
-    }
-    std::future<CarReadPipeline::Slot *> startMotionLatest() {
-        return std::async(std::launch::async, [&] {
-            return pipeline->takeMotionLatest(1, 720, shown, target, direction, rate, epoch, stop);
-        });
-    }
-    CarReadPipeline::Slot *takeMotionLatest() {
-        auto pending = startMotionLatest(); return finishMotion(pending);
-    }
-    CarReadPipeline::Slot *finishMotion(std::future<CarReadPipeline::Slot *> &pending) {
+    CarReadPipeline::Slot *finishWait(std::future<CarReadPipeline::Slot *> &pending) {
         if (pending.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
             stop.store(true); pending.wait();
-            require(false, "Motion demand starved behind future slots");
+            require(false, "Pipeline demand starved behind future slots");
         }
         return pending.get();
-    }
-    CarReadPipeline::Slot *takeMotion(uint32_t index) {
-        auto pending = startMotion(index); return finishMotion(pending);
     }
 };
 }
