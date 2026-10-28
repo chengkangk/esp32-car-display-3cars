@@ -38,6 +38,7 @@ bool CarDisplay::benchmark(unsigned mode)
     _motion_rate_milli.store(mode >= 8 ? (mode == 8 ? 40000 : 80000) : 0);
     _tilt_request.store(_selected);
     portEXIT_CRITICAL(&_request_lock);
+    resetAutoTimeline();
     if (mode >= 8) car_motion_trace_begin(_epoch.load());
     else car_motion_trace_stop();
     showControls(false);
@@ -129,6 +130,7 @@ void CarDisplay::endBenchmark(bool completed)
     _auto_remainder = 0; _auto_pending_steps = 0;
     queueFrameLocked(_selected);
     portEXIT_CRITICAL(&_request_lock);
+    resetAutoTimeline();
     if (_signal) xSemaphoreGive(_signal);
     lv_timer_set_period(_timer, 16);
     lv_timer_set_period(lv_display_get_refr_timer(lv_display_get_default()), 15);

@@ -36,7 +36,8 @@ void car_perf_measure_end(car_perf_distribution_t *out, car_perf_stats_t *end);
 typedef enum {
     CAR_TRACE_SAMPLE = 1, CAR_TRACE_TARGET, CAR_TRACE_READ_BEGIN, CAR_TRACE_READ_END,
     CAR_TRACE_DECODE, CAR_TRACE_PUBLISH, CAR_TRACE_GUI, CAR_TRACE_PANEL,
-    CAR_TRACE_DROP, CAR_TRACE_REPLACED, CAR_TRACE_FLUSH_BEGIN
+    CAR_TRACE_DROP, CAR_TRACE_REPLACED, CAR_TRACE_FLUSH_BEGIN,
+    CAR_TRACE_AUTO_PLAN // detail: presentation deadline in lv_tick milliseconds
 } car_trace_stage_t;
 void car_motion_trace_begin(uint32_t epoch);
 void car_touch_trace_begin(uint32_t epoch);
