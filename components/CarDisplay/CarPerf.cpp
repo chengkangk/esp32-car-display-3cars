@@ -4,6 +4,9 @@
 #include <cstring>
 #include <cstdio>
 #include "CarMotionTrace.hpp"
+#include "CarAutoProfile.hpp"
+#include "esp_heap_caps.h"
+#include <new>
 namespace {
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 portMUX_TYPE trace_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -17,6 +20,10 @@ uint32_t last_frame = 0, gap_samples = 0, refresh_samples = 0, overflow = 0;
 uint32_t latest_panel_us = 0;
 uint32_t gap_max = 0, gaps_over_80ms = 0;
 bool measuring = false;
+CarAutoProfile *auto_profile = nullptr;
+bool profile_dumping = false, profile_ready = false, profile_finishing = false;
+uint32_t profile_gap_max = 0;
+car_perf_distribution_t profile_distribution{};
 void sample(uint16_t *hist, uint32_t us) {
     uint32_t bucket = (us + 999) / 1000;
     if (bucket > 1023) { bucket = 1023; ++overflow; }
@@ -58,6 +65,27 @@ extern "C" void car_perf_work(unsigned reason) {
     }
     portEXIT_CRITICAL(&mux);
 }
+extern "C" void car_perf_auto(unsigned reason) {
+    portENTER_CRITICAL(&mux);
+    switch (reason) {
+    case 0: ++totals.auto_prepared; break;
+    case 1: ++totals.auto_consumed; break;
+    case 2: ++totals.auto_skipped; break;
+    case 3: ++totals.auto_starved; break;
+    }
+    portEXIT_CRITICAL(&mux);
+}
+extern "C" void car_perf_auto_plan(uint32_t skipped, bool reused, bool discarded) {
+    portENTER_CRITICAL(&mux);
+    totals.auto_plan_skipped += skipped;
+    totals.auto_input_reused += reused; totals.auto_input_discarded += discarded;
+    portEXIT_CRITICAL(&mux);
+}
+extern "C" void car_perf_gui(bool partial) {
+    portENTER_CRITICAL(&mux);
+    if (partial) ++totals.gui_partial; else ++totals.gui_full;
+    portEXIT_CRITICAL(&mux);
+}
 extern "C" void car_perf_jpeg(uint32_t us, bool ok) {
     portENTER_CRITICAL(&mux); totals.jpeg_us += us; ++totals.decodes;
     if (!ok) ++totals.errors;
@@ -91,6 +119,11 @@ extern "C" void car_perf_flush_done() {
     const uint32_t end = now(); totals.transfer_us += end - submit_start; ++totals.strips;
     if (last_strip) {
         totals.refresh_us += end - refresh_start; ++totals.frames; refreshing = false;
+        if (latest_panel_us) {
+            const uint32_t gap = end - latest_panel_us;
+            if (gap > 80000) ++totals.panel_long_gaps;
+            if (auto_profile && auto_profile->active && gap > profile_gap_max) profile_gap_max = gap;
+        }
         latest_panel_us = end;
         if (measuring) {
             sample(refreshes, end - refresh_start); ++refresh_samples;
@@ -169,6 +202,80 @@ extern "C" void car_perf_measure_end(car_perf_distribution_t *out, car_perf_stat
 extern "C" void car_motion_trace_begin(uint32_t epoch) {
     portENTER_CRITICAL(&trace_mux); motion_trace.begin(epoch); portEXIT_CRITICAL(&trace_mux);
 }
+extern "C" bool car_auto_profile_busy() {
+    portENTER_CRITICAL(&mux);
+    const bool busy = profile_dumping || profile_finishing || (auto_profile && auto_profile->active);
+    portEXIT_CRITICAL(&mux); return busy;
+}
+extern "C" bool car_auto_profile_reset() {
+    portENTER_CRITICAL(&mux);
+    const bool allowed = !profile_dumping && !profile_finishing && (!auto_profile || !auto_profile->active);
+    if (allowed) profile_ready = false;
+    portEXIT_CRITICAL(&mux); return allowed;
+}
+extern "C" bool car_auto_profile_begin(uint32_t tick, uint32_t epoch, bool qoi, uint32_t view, int direction) {
+    // Caller holds GUI lock, so begin and benchmark/codec control are serialized.
+    if (car_auto_profile_busy()) return false;
+    if (!auto_profile) {
+        void *memory = heap_caps_malloc(sizeof(CarAutoProfile), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!memory) return false;
+        auto *created = new (memory) CarAutoProfile();
+        portENTER_CRITICAL(&mux); auto_profile = created; portEXIT_CRITICAL(&mux);
+    }
+    car_perf_stats_t start{}; car_perf_measure_begin(&start);
+    portENTER_CRITICAL(&mux);
+    profile_ready = false; profile_gap_max = 0;
+    auto_profile->begin(tick, epoch, qoi, view, direction, start);
+    portEXIT_CRITICAL(&mux); return true;
+}
+extern "C" void car_auto_profile_tick(uint32_t tick, uint32_t epoch, bool qoi, uint32_t view, unsigned depth, bool valid) {
+    portENTER_CRITICAL(&mux);
+    bool finish = false;
+    if (auto_profile && auto_profile->active) {
+        if (auto_profile->observe(tick, epoch, qoi, view, depth, valid, totals, profile_gap_max)) {
+            profile_gap_max = 0;
+            finish = !auto_profile->active; profile_finishing = finish;
+        }
+    }
+    portEXIT_CRITICAL(&mux);
+    if (finish) {
+        car_perf_stats_t end{};
+        car_perf_measure_end(&profile_distribution, &end);
+        portENTER_CRITICAL(&mux); profile_ready = true; profile_finishing = false; portEXIT_CRITICAL(&mux);
+    }
+}
+extern "C" void car_auto_profile_cancel(uint32_t tick) {
+    car_auto_profile_tick(tick, 0, false, 0, 0, false);
+}
+extern "C" bool car_auto_profile_dump() {
+    portENTER_CRITICAL(&mux);
+    const bool allowed = profile_ready && !profile_dumping && !profile_finishing && auto_profile && !auto_profile->active;
+    if (allowed) profile_dumping = true;
+    portEXIT_CRITICAL(&mux);
+    if (!allowed) return false;
+    // Frozen storage cannot be restarted until this USB-task dump finishes.
+    const auto &p = *auto_profile;
+    printf("\nAUTO_PROFILE BEGIN complete=%u format=%s epoch=%lu direction=%d rows=%u\n",
+        unsigned(p.complete), p.qoi ? "QOI565" : "JPEG", (unsigned long)p.epoch, p.direction, p.count-1);
+    for (unsigned i = 1; i < p.count; ++i) {
+        const auto &a=p.rows[i-1], &b=p.rows[i]; const auto &x=a.totals, &y=b.totals;
+        printf("AUTO_PROFILE t_ms=%lu span_ms=%lu from=%lu to=%lu depth_min=%u depth_max=%u frames=%lu reads=%lu read_us=%llu decode_us=%llu storage_bytes=%llu io_us=%llu crc_us=%llu prepared=%lu consumed=%lu skipped=%lu starved=%lu plan_skipped=%lu input_reused=%lu input_discarded=%lu full=%lu partial=%lu gap_max_us=%lu over80=%lu\n",
+            (unsigned long)(b.tick-p.rows[0].tick), (unsigned long)(b.tick-a.tick), (unsigned long)a.view, (unsigned long)b.view,
+            b.min_depth,b.max_depth,(unsigned long)(y.frames-x.frames),(unsigned long)(y.reads-x.reads),
+            y.read_us-x.read_us,y.jpeg_us-x.jpeg_us,y.storage_bytes-x.storage_bytes,
+            y.storage_io_us-x.storage_io_us,y.storage_crc_us-x.storage_crc_us,
+            (unsigned long)(y.auto_prepared-x.auto_prepared),(unsigned long)(y.auto_consumed-x.auto_consumed),
+            (unsigned long)(y.auto_skipped-x.auto_skipped),(unsigned long)(y.auto_starved-x.auto_starved),
+            (unsigned long)(y.auto_plan_skipped-x.auto_plan_skipped),(unsigned long)(y.auto_input_reused-x.auto_input_reused),
+            (unsigned long)(y.auto_input_discarded-x.auto_input_discarded),(unsigned long)(y.gui_full-x.gui_full),
+            (unsigned long)(y.gui_partial-x.gui_partial), (unsigned long)b.gap_max,(unsigned long)(y.panel_long_gaps-x.panel_long_gaps));
+    }
+    printf("AUTO_PROFILE END p95_us=%lu p99_us=%lu max_us=%lu over80=%lu samples=%lu overflow=%lu\n",
+        (unsigned long)profile_distribution.gap_p95_us,(unsigned long)profile_distribution.gap_p99_us,
+        (unsigned long)profile_distribution.gap_max_us,(unsigned long)profile_distribution.gaps_over_80ms,
+        (unsigned long)profile_distribution.samples,(unsigned long)profile_distribution.overflow);
+    portENTER_CRITICAL(&mux); profile_dumping = false; portEXIT_CRITICAL(&mux); return true;
+}
 extern "C" void car_touch_trace_begin(uint32_t epoch) {
     portENTER_CRITICAL(&trace_mux); motion_trace.begin(epoch, false); portEXIT_CRITICAL(&trace_mux);
 }
@@ -212,4 +319,7 @@ extern "C" void car_motion_trace_dump() {
         (unsigned long)storage.work_read_rejected, (unsigned long)storage.work_decode_rejected,
         (unsigned long)storage.work_duplicate, (unsigned long)storage.work_replaced,
         (unsigned long)storage.work_gui_rejected);
+    printf("AUTO_BUFFER lifetime prepared=%lu consumed=%lu skipped=%lu starved=%lu\n",
+        (unsigned long)storage.auto_prepared, (unsigned long)storage.auto_consumed,
+        (unsigned long)storage.auto_skipped, (unsigned long)storage.auto_starved);
 }

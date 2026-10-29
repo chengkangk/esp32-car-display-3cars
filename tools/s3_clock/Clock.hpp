@@ -36,7 +36,7 @@ protected:
 
 private:
     static constexpr size_t LINE_COUNT = 19;
-    static constexpr size_t SLIDESHOW_FRAME_COUNT = 8;
+    static constexpr size_t SLIDESHOW_FRAME_COUNT = 16;
     static Clock *_instance;
     static void updateTimerCallback(lv_timer_t *timer);
     static void slideshowTimerCallback(lv_timer_t *timer);

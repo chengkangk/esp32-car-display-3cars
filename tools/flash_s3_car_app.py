@@ -18,7 +18,14 @@ def main():
     parser.add_argument("--output-dir", type=Path, help="Keep this flash's independent logs and manifest here")
     parser.add_argument("--port", default="COM4")
     parser.add_argument("--backup-manifest", type=Path, help="Verified factory backup manifest for another S3 V2; requires --sd-app-only")
+    parser.add_argument("--skip-backup", action="store_true", help="Skip the full-flash backup and use app-only writes with an explicit live MAC")
+    parser.add_argument("--expected-mac", help="Live device MAC required with --skip-backup")
+    parser.add_argument("--no-stub", action="store_true", help="Use ROM commands without uploading the RAM stub")
     args = parser.parse_args()
+    if args.skip_backup and (not args.sd_app_only or args.backup_manifest or not args.expected_mac):
+        raise SystemExit("--skip-backup requires --sd-app-only and --expected-mac, and cannot use --backup-manifest")
+    if args.no_stub and not args.skip_backup:
+        raise SystemExit("--no-stub is supported only with explicit --skip-backup app-only mode")
     root = Path(__file__).resolve().parents[1]
     build = root / "build-s3-app"
     artifacts = root / "artifacts/s3-car-app-2026-10-11"
@@ -43,7 +50,7 @@ def main():
         if not backup.is_relative_to(backup_dir):
             raise SystemExit("Backup path escapes its manifest directory")
         expected_mac, backup_sha = record["mac"], record["sha256"]
-    if backup.stat().st_size != 0x1000000 or hashlib.sha256(backup.read_bytes()).hexdigest() != backup_sha:
+    if not args.skip_backup and (backup.stat().st_size != 0x1000000 or hashlib.sha256(backup.read_bytes()).hexdigest() != backup_sha):
         raise SystemExit("Factory backup verification failed; refusing to flash")
     if args.backup_manifest:
         # Preserve the new board's factory partition table, bootloader and data.
@@ -67,10 +74,13 @@ def main():
     ]
     if args.sd_app_only:
         inputs = [(0x200000, build / "s3_car_app.bin", 0x680000)]
+    if args.skip_backup:
+        expected_mac = args.expected_mac.lower()
     manifest = {"board": "ESP32-S3-Touch-AMOLED-1.8 V2", "port": args.port,
                 "expected_mac": expected_mac, "images": [],
-                "factory_backup": str(backup), "factory_backup_sha256": backup_sha,
-                "factory_backup_verified": True, "whole_flash_erase": False}
+                "factory_backup": None if args.skip_backup else str(backup),
+                "factory_backup_sha256": None if args.skip_backup else backup_sha,
+                "factory_backup_verified": not args.skip_backup, "whole_flash_erase": False}
     for offset, path, capacity in inputs:
         data = path.read_bytes()
         if not data or len(data) > capacity:
@@ -84,8 +94,16 @@ def main():
         mac = ":".join(f"{byte:02x}" for byte in esp.read_mac())
         if esp.CHIP_NAME != "ESP32-S3" or mac != manifest["expected_mac"]:
             raise SystemExit("Unexpected chip or device MAC; refusing to flash")
-        esp = esp.run_stub()
-        if detect_flash_size(esp) != "16MB":
+        if not args.no_stub:
+            esp = esp.run_stub()
+        detected_flash_size = detect_flash_size(esp)
+        # The ROM loader can report the raw 0xFFFFFF last address, which
+        # esptool's chip table maps to None. In explicit no-stub mode the
+        # caller must independently confirm flash-id as 16MB before invoking
+        # this script; the configured write range remains the fixed 16MiB map.
+        if args.no_stub and detected_flash_size is None:
+            detected_flash_size = 0x1000000
+        if detected_flash_size not in ("16MB", 0x1000000, 0xFFFFFF):
             raise SystemExit("Unexpected flash capacity; refusing to flash")
         esp.change_baud(921600)
         storage_md5 = esp.flash_md5sum(0xa00000, 0x600000).lower()
@@ -105,7 +123,7 @@ def main():
                     for offset, path, _ in inputs
                 ],
                 flash_size="16MB", flash_mode="dio", flash_freq="80m",
-                compress=True, no_compress=False, no_stub=False,
+                compress=not args.no_stub, no_compress=args.no_stub, no_stub=args.no_stub,
                 erase_all=False, force=False, encrypt=False,
                 encrypt_files=None, ignore_flash_encryption_efuse_setting=False,
             )
@@ -133,7 +151,7 @@ def main():
             raise RuntimeError("Flash outside the app partition changed")
         manifest.update(write_md5_verified=True, manufacturer_storage_md5=storage_md5,
                         manufacturer_storage_unchanged=True, esptool_version=esptool.__version__,
-                        stub_version="1")
+                        stub_version="none" if args.no_stub else "1")
         manifest.update(sd_app_only=args.sd_app_only, preserved_regions=[
             {"offset": hex(offset), "bytes": size, "md5": digest}
             for (offset, size), digest in zip(preserved, before_hashes)])

@@ -1,0 +1,21 @@
+{
+  "port": "COM10",
+  "dtr": false,
+  "rts": false,
+  "runs": [
+    {
+      "format": "QOI",
+      "status": 2,
+      "profile_end": true,
+      "attempt": 1
+    },
+    {
+      "format": "JPEG",
+      "status": 2,
+      "profile_end": true,
+      "attempt": 1
+    }
+  ],
+  "default_restore_status": 2,
+  "default_restore_complete": true
+}

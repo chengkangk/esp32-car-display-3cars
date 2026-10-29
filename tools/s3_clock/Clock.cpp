@@ -30,6 +30,14 @@ extern const uint8_t _binary_clock_frame_04_rgb565_start[];
 extern const uint8_t _binary_clock_frame_05_rgb565_start[];
 extern const uint8_t _binary_clock_frame_06_rgb565_start[];
 extern const uint8_t _binary_clock_frame_07_rgb565_start[];
+extern const uint8_t _binary_clock_frame_08_rgb565_start[];
+extern const uint8_t _binary_clock_frame_09_rgb565_start[];
+extern const uint8_t _binary_clock_frame_10_rgb565_start[];
+extern const uint8_t _binary_clock_frame_11_rgb565_start[];
+extern const uint8_t _binary_clock_frame_12_rgb565_start[];
+extern const uint8_t _binary_clock_frame_13_rgb565_start[];
+extern const uint8_t _binary_clock_frame_14_rgb565_start[];
+extern const uint8_t _binary_clock_frame_15_rgb565_start[];
 }
 
 extern const lv_image_dsc_t clock_launcher_icon;
@@ -59,6 +67,14 @@ const uint8_t *const SLIDESHOW_IMAGE_DATA[] = {
     _binary_clock_frame_05_rgb565_start,
     _binary_clock_frame_06_rgb565_start,
     _binary_clock_frame_07_rgb565_start,
+    _binary_clock_frame_08_rgb565_start,
+    _binary_clock_frame_09_rgb565_start,
+    _binary_clock_frame_10_rgb565_start,
+    _binary_clock_frame_11_rgb565_start,
+    _binary_clock_frame_12_rgb565_start,
+    _binary_clock_frame_13_rgb565_start,
+    _binary_clock_frame_14_rgb565_start,
+    _binary_clock_frame_15_rgb565_start,
 };
 constexpr uint32_t SLIDESHOW_DATA_SIZE = SLIDESHOW_WIDTH * SLIDESHOW_HEIGHT * sizeof(uint16_t);
 

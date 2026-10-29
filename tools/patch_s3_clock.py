@@ -1,13 +1,14 @@
 """Install the custom neon digital Clock face into the ignored upstream tree."""
 from pathlib import Path
 import shutil
+import re
 import subprocess
 import sys
 
 root = Path(__file__).resolve().parents[1]
 component = root / 'vendor/ESP32-S3-Touch-AMOLED-1.8/firmware/brookesia/components/Clock'
 template = root / 'tools/s3_clock'
-frame_files = [f'clock_frame_{index:02d}.rgb565' for index in range(8)]
+frame_files = [f'clock_frame_{index:02d}.rgb565' for index in range(16)]
 
 subprocess.run(
     [sys.executable, str(root / 'tools/generate_s3_clock_digits.py')],
@@ -29,11 +30,15 @@ if '"ClockDigitsFont.c"' not in text:
     old_sources = 'SRCS "Clock.cpp"'
     assert text.count(old_sources) == 1, f'Unexpected Clock component sources in {cmake}'
     text = text.replace(old_sources, 'SRCS "Clock.cpp" "ClockDigitsFont.c"')
+embed_files = '    EMBED_FILES ' + ' '.join(f'"{name}"' for name in frame_files)
 if '"clock_frame_00.rgb565"' not in text:
     old_sources = '    SRCS "Clock.cpp" "ClockDigitsFont.c"'
     assert text.count(old_sources) == 1, f'Unexpected Clock component sources in {cmake}'
-    embed_files = '    EMBED_FILES ' + ' '.join(f'"{name}"' for name in frame_files)
     text = text.replace(old_sources, old_sources + '\n' + embed_files)
+else:
+    pattern = r'(?m)^\s*EMBED_FILES[^\n]*"clock_frame_00\.rgb565"[^\n]*'
+    text, count = re.subn(pattern, lambda _: embed_files, text)
+    assert count == 1, f'Unexpected Clock embedded resources in {cmake}'
 if 'REQUIRES brookesia_core rtc_service system_status CarDisplay' not in text:
     old = 'REQUIRES brookesia_core rtc_service system_status'
     assert text.count(old) == 1, f'Unexpected Clock component dependencies in {cmake}'

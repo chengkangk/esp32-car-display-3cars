@@ -49,6 +49,24 @@ void handle(char *line, uint8_t *bytes)
     char *command = strtok_r(line + 7, " ", &context);
     if (!command) return;
     if (!strcmp(command, "PING")) { reply("OK", "PING", 1); return; }
+    if (!strcmp(command, "AUTOPROFILE")) {
+        if (output) { reply("ERROR", "AUTOPROFILE"); return; }
+        reply(car_auto_profile_dump() ? "OK" : "ERROR", "AUTOPROFILE"); return;
+    }
+    if (!strcmp(command, "AUTOSTATUS")) {
+        reply("OK", "AUTOSTATUS", esp_brookesia::apps::CarDisplay::requestInstance()->autoRunStatus()); return;
+    }
+    if (!strcmp(command, "AUTORUN")) {
+        char format[12] = {}, extra = 0; unsigned view = 0; int direction = 0;
+        if (output || sscanf(context, "%11s %u %d %c", format, &view, &direction, &extra) != 3) {
+            reply("ERROR", "AUTORUN"); return;
+        }
+        const unsigned choice = !strcmp(format,"DEFAULT") ? 0 : !strcmp(format,"JPEG") ? 1 :
+                                !strcmp(format,"QOI") ? 2 : 3;
+        if (!bsp_display_lock(1000)) { reply("ERROR", "GUI_BUSY"); return; }
+        const bool ok = esp_brookesia::apps::CarDisplay::requestInstance()->autoRun(choice,view,direction);
+        bsp_display_unlock(); reply(ok ? "OK" : "ERROR", "AUTORUN", choice); return;
+    }
     if (!strcmp(command, "TRACE")) {
         if (output) { reply("ERROR", "TRACE"); return; }
         esp_brookesia::apps::CarDisplay::requestInstance()->endTouchTrace();

@@ -11,7 +11,7 @@ SOURCE_DIR = ROOT / "tools/s3_clock/imported"
 OUTPUT_DIR = ROOT / "tools/s3_clock"
 WIDTH = 312
 HEIGHT = 128
-FRAME_COUNT = 8
+FRAME_COUNT = 16
 
 
 def convert_frame(source: Path, destination: Path) -> None:
