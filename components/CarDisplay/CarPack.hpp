@@ -31,8 +31,7 @@ public:
     uint32_t frameBytes(uint32_t index) const { return index < _entries.size() ? _entries[index].size : 0; }
 private:
     struct Entry { uint32_t offset, size, crc, index; };
-    esp_err_t read(uint32_t offset, void *buffer, size_t length,
-                   uint32_t *frame_crc = nullptr, uint32_t *crc_us = nullptr);
+    esp_err_t read(uint32_t offset, void *buffer, size_t length);
     FILE *_file = nullptr;
     uint8_t *_read_buffer = nullptr;
     size_t _read_buffer_bytes = 0;

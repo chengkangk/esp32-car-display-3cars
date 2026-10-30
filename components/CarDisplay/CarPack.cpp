@@ -41,17 +41,10 @@ void CarPack::close()
     _qoi = false; _source_crc = _origin_crc = 0;
 }
 
-esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length,
-                        uint32_t *frame_crc, uint32_t *crc_us)
+esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length)
 {
     if (offset > _capacity || length > _capacity - offset) return ESP_ERR_INVALID_SIZE;
     if (!_file || !buffer) return ESP_ERR_INVALID_ARG;
-    auto checksum = [&](const void *bytes, size_t amount) {
-        if (!frame_crc) return;
-        const int64_t started = esp_timer_get_time();
-        *frame_crc = esp_rom_crc32_le(*frame_crc, static_cast<const uint8_t *>(bytes), amount);
-        if (crc_us) *crc_us += static_cast<uint32_t>(esp_timer_get_time() - started);
-    };
     const int descriptor = fileno(_file);
     auto seek = [&](uint32_t position) {
         if (_file_position == position) return true;
@@ -70,7 +63,6 @@ esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length,
     };
     if (!_read_buffer) {
         if (!seek(offset) || !read_bytes(buffer, length)) return ESP_FAIL;
-        checksum(buffer, length);
         _file_position = offset + length;
         return ESP_OK;
     }
@@ -80,9 +72,6 @@ esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length,
         if (!plan.read_bytes) return ESP_ERR_INVALID_SIZE;
         if (!seek(plan.start) || !read_bytes(_read_buffer, plan.read_bytes)) return ESP_FAIL;
         _file_position = plan.start + plan.read_bytes;
-        // Check only this frame's payload, excluding sector padding. Chaining
-        // over internal RAM avoids a second full scan of the PSRAM destination.
-        checksum(_read_buffer + plan.skip, plan.copy_bytes);
         const int64_t started = esp_timer_get_time();
         memcpy(destination, _read_buffer + plan.skip, plan.copy_bytes);
         _copy_us += static_cast<uint32_t>(esp_timer_get_time() - started);
@@ -227,10 +216,13 @@ esp_err_t CarPack::readFrame(uint32_t index, uint8_t *buffer, size_t capacity, s
     const Entry &entry = _entries[index];
     if (entry.size > capacity) return ESP_ERR_INVALID_SIZE;
     _seek_us = _io_us = _copy_us = _io_calls = 0;
-    uint32_t crc = 0, crc_us = 0;
-    esp_err_t result = read(entry.offset, buffer, entry.size, &crc, &crc_us);
+    esp_err_t result = read(entry.offset, buffer, entry.size);
+    uint32_t crc_us = 0;
     if (result == ESP_OK) {
-        if (crc != entry.crc) result = ESP_ERR_INVALID_CRC;
+        const int64_t started = esp_timer_get_time();
+        const bool valid = esp_rom_crc32_le(0, buffer, entry.size) == entry.crc;
+        crc_us = static_cast<uint32_t>(esp_timer_get_time() - started);
+        if (!valid) result = ESP_ERR_INVALID_CRC;
     }
     car_perf_storage(_seek_us, _io_us, _copy_us, crc_us,
                      result == ESP_OK ? entry.size : 0, _io_calls, result == ESP_OK);

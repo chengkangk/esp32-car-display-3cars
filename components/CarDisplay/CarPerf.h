@@ -15,26 +15,11 @@ typedef struct {
     uint32_t motion_reads, motion_reuses, motion_discards;
     uint32_t motion_queue_discards, motion_decode_skips, motion_late_discards;
     uint32_t touch_reads, touch_reuses, touch_discards;
-    uint32_t auto_prepared, auto_consumed, auto_skipped, auto_starved;
-    uint32_t auto_plan_skipped, auto_input_reused, auto_input_discarded;
-    uint32_t gui_full, gui_partial, panel_long_gaps;
 } car_perf_stats_t;
 void car_perf_read(uint32_t us, bool ok);
 // 0: read rejected, 1: decoded result rejected, 2: duplicate,
 // 3: pending replaced, 4: GUI rejected. Cumulative normal-playback work counts.
 void car_perf_work(unsigned reason);
-// 0: queued complete frame, 1: consumed, 2: overdue frame skipped,
-// 3: start of an empty-queue episode after the next presentation became due.
-void car_perf_auto(unsigned reason);
-void car_perf_auto_plan(uint32_t skipped, bool reused, bool discarded);
-void car_perf_gui(bool partial);
-bool car_auto_profile_begin(uint32_t tick, uint32_t epoch, bool qoi, uint32_t view, int direction);
-void car_auto_profile_tick(uint32_t tick, uint32_t epoch, bool qoi, uint32_t view, unsigned depth, bool valid);
-void car_auto_profile_cancel(uint32_t tick);
-bool car_auto_profile_busy(void);
-bool car_auto_profile_reset(void);
-// USB task only; rejects an active run, prints a frozen completed/cancelled run.
-bool car_auto_profile_dump(void);
 void car_perf_storage(uint32_t seek_us, uint32_t io_us, uint32_t copy_us,
                       uint32_t crc_us, uint32_t bytes, uint32_t calls, bool ok);
 void car_perf_jpeg(uint32_t us, bool ok);

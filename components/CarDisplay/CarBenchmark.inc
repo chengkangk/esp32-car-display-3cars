@@ -2,7 +2,6 @@
 // bounded, USB-only, and restores the user's selected view and mode.
 bool CarDisplay::benchmark(unsigned mode)
 {
-    if (mode && (car_auto_profile_busy() || _auto_codec_busy.load() || _auto_compare_pending.load())) return false;
     if (mode == 5 || mode > 9 || CarPack::installing.load()) return false;
     if((mode==6||mode==7||mode>=8)&&!_qoi_available.load())return false;
     if (!mode) { if (_benchmark.load()) endBenchmark(); return true; }
@@ -31,8 +30,6 @@ bool CarDisplay::benchmark(unsigned mode)
             frame->image.data = frame->pixels;
         }
     }
-    _auto_prepare_active.store(false);
-    clearAutoReady();
     portENTER_CRITICAL(&_request_lock);
     _bench_saved = _selected; _bench_saved_motion = _tilt.load();
     _epoch.fetch_add(1);

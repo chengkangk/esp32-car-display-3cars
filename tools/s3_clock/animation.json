@@ -1,0 +1,5 @@
+{
+  "source": "tools/s3_clock/imported/default8",
+  "frame_count": 8,
+  "period_ms": 100
+}

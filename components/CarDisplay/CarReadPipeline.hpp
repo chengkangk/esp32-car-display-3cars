@@ -45,12 +45,6 @@ public:
         }
         return false;
     }
-    // Worker-only metadata query. The SD task changes payload/result fields,
-    // never slot ownership or index; do not release an in-flight slot here.
-    bool hasInput(uint32_t index, uint32_t epoch) const {
-        for (const auto &s : slots_) if (s.owned && s.index == index && s.epoch == epoch) return true;
-        return false;
-    }
     Slot *take(uint32_t index, uint32_t epoch, const std::atomic<bool> &cancel,
                const std::atomic<uint32_t> *current_epoch = nullptr,
                const std::atomic<int32_t> *rate = nullptr, int32_t initial_rate = 0,

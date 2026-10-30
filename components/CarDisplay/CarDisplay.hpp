@@ -7,7 +7,6 @@
 #include "CarPerf.h"
 #include "CarTouchInertia.hpp"
 #include "CarAutoSchedule.hpp"
-#include "CarAutoReady.hpp"
 #include "CarDirtyRegion.hpp"
 #include "systems/phone/esp_brookesia_phone_app.hpp"
 
@@ -19,11 +18,8 @@ public:
     bool beginTouchTrace(); // Caller holds the LVGL lock.
     void endTouchTrace() { _touch_trace.store(false); }
     bool benchmark(unsigned mode); // Local USB, called with BSP/LVGL lock held.
-    bool autoRun(unsigned format, uint32_t view, int direction); // Local USB diagnostic; GUI lock held.
-    unsigned autoRunStatus() const { return _auto_diag_status.load(); } // 0 idle,1 pending,2 capture started,3 error,4 cancelled
     bool codecBenchmark(bool prepare = false, bool verify = false) {
-        if (_stopped.load() || _benchmark.load() || _codec_requested.load() || _codec_running.load() ||
-            car_auto_profile_busy() || _auto_codec_busy.load() || _auto_compare_pending.load()) return false;
+        if (_stopped.load() || _benchmark.load() || _codec_requested.load() || _codec_running.load()) return false;
         _codec_cancel.store(false); _codec_prepare.store(prepare); _codec_verify.store(verify);
         _codec_requested.store(true); xSemaphoreGive(_signal); return true;
     }
@@ -58,8 +54,7 @@ private:
     static void freeFrame(Frame *frame);
     struct Pending { Frame *frame = nullptr, *base = nullptr; CarDirtyRegion dirty; CarDirtyPlan plan; bool banded = false; };
     static void freePending(Pending *pending);
-    void publishFrame(Frame *frame, bool auto_prepared = false, uint32_t due = 0);
-    void clearAutoReady(); // Detach under the lock, release references outside it.
+    void publishFrame(Frame *frame);
     void workerLoop();
     void motionLoop();
     void tick();
@@ -72,7 +67,7 @@ private:
     void updateModeControls();
     void selectMotion(bool motion);
     void setAutoDirection(int direction);
-    void resetAutoInput(uint32_t anchor = UINT32_MAX); // GUI caller; default displayed view.
+    void resetAutoInput(); // GUI caller; restart from the displayed view.
     void endBenchmark(bool completed = false);
     void reportPerformance(const char *mode, const car_perf_stats_t *cutoff = nullptr);
     std::atomic<unsigned> _benchmark{0};
@@ -103,15 +98,6 @@ private:
     portMUX_TYPE _request_lock = portMUX_INITIALIZER_UNLOCKED;
     uint32_t _previous_request = UINT32_MAX;
     std::atomic<Pending *> _pending{nullptr};
-    CarAutoReady<Pending *> _auto_ready;
-    std::atomic<uint32_t> _auto_origin_tick{0}, _auto_origin_view{0};
-    std::atomic<bool> _auto_prepare_active{false};
-    std::atomic<unsigned> _auto_codec{0}; // 0 preferred, 1 JPEG, 2 require QOI; Auto only.
-    std::atomic<bool> _auto_codec_busy{false}, _auto_compare_pending{false};
-    std::atomic<unsigned> _auto_diag_status{0};
-    uint32_t _auto_compare_view = 0;
-    uint32_t _auto_next_due = 0;
-    bool _auto_starved = false;
     portMUX_TYPE _pending_lock = portMUX_INITIALIZER_UNLOCKED;
     portMUX_TYPE _comparison_lock = portMUX_INITIALIZER_UNLOCKED;
     Frame *_comparison_frame = nullptr; // weak pointer protected until retained
