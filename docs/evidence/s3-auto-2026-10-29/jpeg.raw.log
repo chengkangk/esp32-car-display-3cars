@@ -1,0 +1,117 @@
+
+CARUSB OK AUTORUN 1
+
+CARUSB OK AUTOSTATUS 1
+I (215901) car_pack: Read batch: status=reserve_limit dma_before=38912 dma_after=30720 reserve=32768
+I (215901) car_pack: Read batch: status=reserve_limit dma_before=38912 dma_after=30720 reserve=32768
+I (215902) car_pack: Reader: sector=512 staging=8192 fastseek_config=1
+I (215902) car_pack: Reader: sector=512 staging=8192 fastseek_config=1
+I (215908) car_pack: SD material: /sdcard/cars/frames.carpack; 49617242 bytes, 720 frames
+I (215908) car_pack: SD material: /sdcard/cars/frames.carpack; 49617242 bytes, 720 frames
+W (216662) wifi:Haven't to connect to a suitable AP now!
+W (216662) wifi:Haven't to connect to a suitable AP now!
+
+CARUSB OK AUTOSTATUS 2
+W (217690) wifi:Haven't to connect to a suitable AP now!
+W (217690) wifi:Haven't to connect to a suitable AP now!
+W (218694) wifi:Haven't to connect to a suitable AP now!
+W (218694) wifi:Haven't to connect to a suitable AP now!
+W (219697) wifi:Haven't to connect to a suitable AP now!
+W (219697) wifi:Haven't to connect to a suitable AP now!
+W (220700) wifi:Haven't to connect to a suitable AP now!
+W (220700) wifi:Haven't to connect to a suitable AP now!
+W (221702) wifi:Haven't to connect to a suitable AP now!
+W (221702) wifi:Haven't to connect to a suitable AP now!
+W (222705) wifi:Haven't to connect to a suitable AP now!
+W (222705) wifi:Haven't to connect to a suitable AP now!
+W (223708) wifi:Haven't to connect to a suitable AP now!
+W (223708) wifi:Haven't to connect to a suitable AP now!
+W (224717) wifi:Haven't to connect to a suitable AP now!
+W (224717) wifi:Haven't to connect to a suitable AP now!
+W (225741) wifi:Haven't to connect to a suitable AP now!
+W (225741) wifi:Haven't to connect to a suitable AP now!
+W (226750) wifi:Haven't to connect to a suitable AP now!
+W (226750) wifi:Haven't to connect to a suitable AP now!
+W (227764) wifi:Haven't to connect to a suitable AP now!
+W (227764) wifi:Haven't to connect to a suitable AP now!
+W (228766) wifi:Haven't to connect to a suitable AP now!
+W (228766) wifi:Haven't to connect to a suitable AP now!
+W (229776) wifi:Haven't to connect to a suitable AP now!
+W (229776) wifi:Haven't to connect to a suitable AP now!
+W (230785) wifi:Haven't to connect to a suitable AP now!
+W (230785) wifi:Haven't to connect to a suitable AP now!
+W (231800) wifi:Haven't to connect to a suitable AP now!
+W (231800) wifi:Haven't to connect to a suitable AP now!
+W (232803) wifi:Haven't to connect to a suitable AP now!
+W (232803) wifi:Haven't to connect to a suitable AP now!
+W (233805) wifi:Haven't to connect to a suitable AP now!
+W (233805) wifi:Haven't to connect to a suitable AP now!
+W (234808) wifi:Haven't to connect to a suitable AP now!
+W (234808) wifi:Haven't to connect to a suitable AP now!
+W (235817) wifi:Haven't to connect to a suitable AP now!
+W (235817) wifi:Haven't to connect to a suitable AP now!
+W (236841) wifi:Haven't to connect to a suitable AP now!
+W (236841) wifi:Haven't to connect to a suitable AP now!
+W (237851) wifi:Haven't to connect to a suitable AP now!
+W (237851) wifi:Haven't to connect to a suitable AP now!
+W (238853) wifi:Haven't to connect to a suitable AP now!
+W (238853) wifi:Haven't to connect to a suitable AP now!
+W (239877) wifi:Haven't to connect to a suitable AP now!
+W (239877) wifi:Haven't to connect to a suitable AP now!
+W (240887) wifi:Haven't to connect to a suitable AP now!
+W (240887) wifi:Haven't to connect to a suitable AP now!
+W (241897) wifi:Haven't to connect to a suitable AP now!
+W (241897) wifi:Haven't to connect to a suitable AP now!
+W (242908) wifi:Haven't to connect to a suitable AP now!
+W (242908) wifi:Haven't to connect to a suitable AP now!
+W (243918) wifi:Haven't to connect to a suitable AP now!
+W (243918) wifi:Haven't to connect to a suitable AP now!
+W (244926) wifi:Haven't to connect to a suitable AP now!
+W (244926) wifi:Haven't to connect to a suitable AP now!
+W (245951) wifi:Haven't to connect to a suitable AP now!
+W (245951) wifi:Haven't to connect to a suitable AP now!
+W (246978) wifi:Haven't to connect to a suitable AP now!
+W (246978) wifi:Haven't to connect to a suitable AP now!
+W (247997) wifi:Haven't to connect to a suitable AP now!
+W (247997) wifi:Haven't to connect to a suitable AP now!
+W (249004) wifi:Haven't to connect to a suitable AP now!
+W (249004) wifi:Haven't to connect to a suitable AP now!
+W (250037) wifi:Haven't to connect to a suitable AP now!
+W (250037) wifi:Haven't to connect to a suitable AP now!
+W (251061) wifi:Haven't to connect to a suitable AP now!
+W (251061) wifi:Haven't to connect to a suitable AP now!
+
+AUTO_PROFILE BEGIN complete=1 format=JPEG epoch=10 direction=1 rows=30
+AUTO_PROFILE t_ms=1005 span_ms=1005 from=294 to=678 depth_min=0 depth_max=1 frames=13 reads=14 read_us=577758 decode_us=716473 storage_bytes=1218289 io_us=468023 crc_us=72579 prepared=13 consumed=13 skipped=0 starved=10 plan_skipped=7 input_reused=4 input_discarded=0 full=1 partial=12 gap_max_us=217503 over80=4
+AUTO_PROFILE t_ms=2010 span_ms=1005 from=678 to=629 depth_min=0 depth_max=1 frames=11 reads=12 read_us=478734 decode_us=631656 storage_bytes=1017560 io_us=357866 crc_us=85790 prepared=12 consumed=11 skipped=0 starved=12 plan_skipped=14 input_reused=5 input_discarded=0 full=0 partial=11 gap_max_us=112660 over80=6
+AUTO_PROFILE t_ms=3015 span_ms=1005 from=629 to=569 depth_min=0 depth_max=1 frames=16 reads=15 read_us=520512 decode_us=673734 storage_bytes=948583 io_us=377338 crc_us=111528 prepared=15 consumed=16 skipped=0 starved=16 plan_skipped=10 input_reused=4 input_discarded=0 full=0 partial=16 gap_max_us=104499 over80=6
+AUTO_PROFILE t_ms=4015 span_ms=1000 from=569 to=516 depth_min=0 depth_max=1 frames=19 reads=20 read_us=581899 decode_us=736214 storage_bytes=890784 io_us=458492 crc_us=77048 prepared=20 consumed=19 skipped=0 starved=19 plan_skipped=6 input_reused=3 input_discarded=0 full=0 partial=19 gap_max_us=78097 over80=0
+AUTO_PROFILE t_ms=5020 span_ms=1005 from=516 to=464 depth_min=0 depth_max=1 frames=16 reads=16 read_us=597990 decode_us=714740 storage_bytes=1034002 io_us=464858 crc_us=98436 prepared=16 consumed=16 skipped=0 starved=16 plan_skipped=8 input_reused=5 input_discarded=0 full=0 partial=16 gap_max_us=99679 over80=4
+AUTO_PROFILE t_ms=6020 span_ms=1000 from=464 to=411 depth_min=0 depth_max=1 frames=13 reads=12 read_us=459312 decode_us=617020 storage_bytes=982731 io_us=342327 crc_us=81208 prepared=12 consumed=13 skipped=0 starved=13 plan_skipped=14 input_reused=5 input_discarded=0 full=0 partial=13 gap_max_us=112472 over80=6
+AUTO_PROFILE t_ms=7040 span_ms=1020 from=411 to=356 depth_min=0 depth_max=1 frames=12 reads=13 read_us=519377 decode_us=695282 storage_bytes=1079815 io_us=390137 crc_us=97745 prepared=13 consumed=13 skipped=0 starved=12 plan_skipped=11 input_reused=6 input_discarded=0 full=0 partial=13 gap_max_us=112104 over80=5
+AUTO_PROFILE t_ms=8040 span_ms=1000 from=356 to=304 depth_min=0 depth_max=1 frames=14 reads=13 read_us=560006 decode_us=679652 storage_bytes=1042587 io_us=411956 crc_us=114488 prepared=13 consumed=13 skipped=0 starved=14 plan_skipped=13 input_reused=4 input_discarded=0 full=0 partial=13 gap_max_us=111260 over80=6
+AUTO_PROFILE t_ms=9040 span_ms=1000 from=304 to=249 depth_min=0 depth_max=1 frames=14 reads=15 read_us=561340 decode_us=720586 storage_bytes=1054426 io_us=459195 crc_us=70922 prepared=15 consumed=14 skipped=0 starved=14 plan_skipped=10 input_reused=5 input_discarded=0 full=0 partial=14 gap_max_us=102302 over80=6
+AUTO_PROFILE t_ms=10040 span_ms=1000 from=249 to=194 depth_min=0 depth_max=1 frames=19 reads=19 read_us=582601 decode_us=726091 storage_bytes=844364 io_us=419830 crc_us=138618 prepared=19 consumed=20 skipped=0 starved=19 plan_skipped=6 input_reused=3 input_discarded=0 full=0 partial=20 gap_max_us=84852 over80=1
+AUTO_PROFILE t_ms=11040 span_ms=1000 from=194 to=142 depth_min=0 depth_max=1 frames=23 reads=21 read_us=559989 decode_us=746030 storage_bytes=740440 io_us=402486 crc_us=113797 prepared=22 consumed=22 skipped=0 starved=23 plan_skipped=4 input_reused=2 input_discarded=0 full=0 partial=22 gap_max_us=56672 over80=0
+AUTO_PROFILE t_ms=12040 span_ms=1000 from=142 to=91 depth_min=0 depth_max=1 frames=16 reads=17 read_us=619714 decode_us=711963 storage_bytes=1068370 io_us=428409 crc_us=159863 prepared=16 consumed=16 skipped=0 starved=16 plan_skipped=8 input_reused=4 input_discarded=0 full=0 partial=16 gap_max_us=100737 over80=3
+AUTO_PROFILE t_ms=13040 span_ms=1000 from=91 to=40 depth_min=0 depth_max=1 frames=12 reads=13 read_us=499540 decode_us=656697 storage_bytes=1046513 io_us=387681 crc_us=76551 prepared=13 consumed=12 skipped=0 starved=12 plan_skipped=12 input_reused=5 input_discarded=0 full=0 partial=12 gap_max_us=110914 over80=6
+AUTO_PROFILE t_ms=14060 span_ms=1020 from=40 to=702 depth_min=0 depth_max=1 frames=14 reads=12 read_us=494430 decode_us=702182 storage_bytes=1024187 io_us=375571 crc_us=84744 prepared=13 consumed=14 skipped=0 starved=13 plan_skipped=13 input_reused=6 input_discarded=0 full=0 partial=14 gap_max_us=117443 over80=6
+AUTO_PROFILE t_ms=15065 span_ms=1005 from=702 to=649 depth_min=0 depth_max=1 frames=11 reads=12 read_us=488987 decode_us=590833 storage_bytes=1058337 io_us=365207 crc_us=89516 prepared=11 consumed=11 skipped=0 starved=12 plan_skipped=12 input_reused=5 input_discarded=0 full=0 partial=11 gap_max_us=115014 over80=7
+AUTO_PROFILE t_ms=16065 span_ms=1000 from=649 to=596 depth_min=0 depth_max=1 frames=13 reads=13 read_us=526101 decode_us=686459 storage_bytes=980983 io_us=378491 crc_us=85556 prepared=14 consumed=13 skipped=0 starved=13 plan_skipped=14 input_reused=4 input_discarded=0 full=0 partial=13 gap_max_us=107853 over80=6
+AUTO_PROFILE t_ms=17070 span_ms=1005 from=596 to=538 depth_min=0 depth_max=1 frames=18 reads=19 read_us=594170 decode_us=698264 storage_bytes=932909 io_us=478367 crc_us=83864 prepared=18 consumed=19 skipped=0 starved=18 plan_skipped=6 input_reused=3 input_discarded=0 full=0 partial=19 gap_max_us=82202 over80=2
+AUTO_PROFILE t_ms=18075 span_ms=1005 from=538 to=487 depth_min=0 depth_max=1 frames=19 reads=19 read_us=646176 decode_us=759436 storage_bytes=1006825 io_us=474150 crc_us=109324 prepared=18 consumed=18 skipped=0 starved=19 plan_skipped=6 input_reused=3 input_discarded=0 full=0 partial=18 gap_max_us=85742 over80=2
+AUTO_PROFILE t_ms=19080 span_ms=1005 from=487 to=436 depth_min=0 depth_max=1 frames=14 reads=13 read_us=495785 decode_us=639593 storage_bytes=995121 io_us=381180 crc_us=82493 prepared=14 consumed=14 skipped=0 starved=14 plan_skipped=12 input_reused=6 input_discarded=0 full=0 partial=14 gap_max_us=106376 over80=5
+AUTO_PROFILE t_ms=20085 span_ms=1005 from=436 to=380 depth_min=0 depth_max=1 frames=11 reads=12 read_us=469517 decode_us=633653 storage_bytes=1008245 io_us=358597 crc_us=76993 prepared=12 consumed=12 skipped=0 starved=11 plan_skipped=12 input_reused=6 input_discarded=0 full=0 partial=12 gap_max_us=111989 over80=6
+AUTO_PROFILE t_ms=21100 span_ms=1015 from=380 to=327 depth_min=0 depth_max=1 frames=14 reads=12 read_us=446379 decode_us=681928 storage_bytes=975841 io_us=334439 crc_us=85647 prepared=13 consumed=13 skipped=0 starved=13 plan_skipped=14 input_reused=6 input_discarded=0 full=0 partial=13 gap_max_us=111238 over80=7
+AUTO_PROFILE t_ms=22100 span_ms=1000 from=327 to=274 depth_min=0 depth_max=1 frames=13 reads=14 read_us=535279 decode_us=654082 storage_bytes=1078845 io_us=414647 crc_us=86814 prepared=13 consumed=13 skipped=0 starved=14 plan_skipped=10 input_reused=6 input_discarded=0 full=0 partial=13 gap_max_us=110577 over80=6
+AUTO_PROFILE t_ms=23105 span_ms=1005 from=274 to=218 depth_min=0 depth_max=1 frames=16 reads=17 read_us=496276 decode_us=736504 storage_bytes=972637 io_us=376950 crc_us=87189 prepared=17 consumed=16 skipped=0 starved=16 plan_skipped=10 input_reused=4 input_discarded=0 full=0 partial=16 gap_max_us=96069 over80=3
+AUTO_PROFILE t_ms=24110 span_ms=1005 from=218 to=165 depth_min=0 depth_max=1 frames=22 reads=22 read_us=598871 decode_us=724801 storage_bytes=716320 io_us=388947 crc_us=123463 prepared=22 consumed=23 skipped=0 starved=22 plan_skipped=2 input_reused=2 input_discarded=0 full=0 partial=23 gap_max_us=60403 over80=0
+AUTO_PROFILE t_ms=25125 span_ms=1015 from=165 to=111 depth_min=0 depth_max=1 frames=19 reads=19 read_us=613530 decode_us=756935 storage_bytes=982667 io_us=482872 crc_us=99660 prepared=19 consumed=19 skipped=0 starved=19 plan_skipped=6 input_reused=3 input_discarded=0 full=0 partial=19 gap_max_us=90991 over80=1
+AUTO_PROFILE t_ms=26150 span_ms=1025 from=111 to=56 depth_min=0 depth_max=1 frames=15 reads=14 read_us=518951 decode_us=685852 storage_bytes=1054757 io_us=372414 crc_us=95492 prepared=14 consumed=14 skipped=0 starved=14 plan_skipped=12 input_reused=5 input_discarded=0 full=0 partial=14 gap_max_us=110407 over80=6
+AUTO_PROFILE t_ms=27155 span_ms=1005 from=56 to=5 depth_min=0 depth_max=1 frames=13 reads=13 read_us=538364 decode_us=694430 storage_bytes=1094389 io_us=419923 crc_us=86557 prepared=13 consumed=13 skipped=0 starved=14 plan_skipped=13 input_reused=6 input_discarded=0 full=0 partial=13 gap_max_us=110942 over80=5
+AUTO_PROFILE t_ms=28165 span_ms=1010 from=5 to=669 depth_min=0 depth_max=1 frames=11 reads=12 read_us=464845 decode_us=644776 storage_bytes=1050727 io_us=352572 crc_us=78704 prepared=12 consumed=12 skipped=0 starved=11 plan_skipped=12 input_reused=6 input_discarded=0 full=0 partial=12 gap_max_us=112755 over80=6
+AUTO_PROFILE t_ms=29165 span_ms=1000 from=669 to=618 depth_min=0 depth_max=1 frames=13 reads=12 read_us=493832 decode_us=627526 storage_bytes=993680 io_us=366724 crc_us=88371 prepared=12 consumed=12 skipped=0 starved=13 plan_skipped=14 input_reused=4 input_discarded=0 full=0 partial=12 gap_max_us=111784 over80=7
+AUTO_PROFILE t_ms=30170 span_ms=1005 from=618 to=563 depth_min=0 depth_max=1 frames=16 reads=16 read_us=551814 decode_us=732789 storage_bytes=951994 io_us=421660 crc_us=78261 prepared=16 consumed=16 skipped=0 starved=16 plan_skipped=8 input_reused=5 input_discarded=0 full=0 partial=16 gap_max_us=108132 over80=5
+AUTO_PROFILE END p95_us=111000 p99_us=113000 max_us=117443 over80=132 samples=449 overflow=0
+
+CARUSB OK AUTOPROFILE 0

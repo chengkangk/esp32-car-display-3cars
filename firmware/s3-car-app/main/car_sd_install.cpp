@@ -49,6 +49,16 @@ void handle(char *line, uint8_t *bytes)
     char *command = strtok_r(line + 7, " ", &context);
     if (!command) return;
     if (!strcmp(command, "PING")) { reply("OK", "PING", 1); return; }
+    if (!strcmp(command, "TRACE")) {
+        if (output) { reply("ERROR", "TRACE"); return; }
+        esp_brookesia::apps::CarDisplay::requestInstance()->endTouchTrace();
+        car_motion_trace_dump(); reply("OK", "TRACE"); return;
+    }
+    if (!strcmp(command, "TOUCHTRACE")) {
+        if (output || !bsp_display_lock(1000)) { reply("ERROR", "TOUCHTRACE"); return; }
+        const bool ok = esp_brookesia::apps::CarDisplay::requestInstance()->beginTouchTrace();
+        bsp_display_unlock(); reply(ok ? "OK" : "ERROR", "TOUCHTRACE"); return;
+    }
     if (!strcmp(command, "CODEC") || !strcmp(command,"QOIPREP") || !strcmp(command,"QOICHECK")) {
         if (output || !bsp_display_lock(1000)) { reply("ERROR", "CODEC"); return; }
         bool prepare=!strcmp(command,"QOIPREP");

@@ -11,6 +11,10 @@
 // checks metadata and each requested JPEG so opening a 38 MB pack stays quick.
 class CarPack {
 public:
+    // QOI companions can be larger than their JPEG source. Read them in
+    // bounded frames and keep enough pack room for 720 high-detail views.
+    static constexpr uint32_t QOI_MAX_PACK_BYTES = 96u * 1024u * 1024u;
+    static constexpr uint32_t QOI_MAX_FRAME_BYTES = 256u * 1024u;
     ~CarPack() { close(); }
     static std::atomic<bool> installing;
     esp_err_t open(const std::atomic<bool> &cancel,
@@ -24,11 +28,14 @@ public:
     uint32_t count() const { return _count; }
     uint32_t width() const { return _width; }
     uint32_t height() const { return _height; }
+    uint32_t frameBytes(uint32_t index) const { return index < _entries.size() ? _entries[index].size : 0; }
 private:
     struct Entry { uint32_t offset, size, crc, index; };
     esp_err_t read(uint32_t offset, void *buffer, size_t length);
     FILE *_file = nullptr;
     uint8_t *_read_buffer = nullptr;
+    size_t _read_buffer_bytes = 0;
+    uint32_t _seek_us = 0, _io_us = 0, _copy_us = 0, _io_calls = 0;
     uint32_t _sector_size = 0, _file_position = UINT32_MAX;
     storage_service_lease_t _lease = {};
     std::vector<Entry> _entries;

@@ -8,6 +8,8 @@
 #include "esp_heap_caps.h"
 #include "bsp/esp-bsp.h"
 #include "CarReadPlan.hpp"
+#include "CarPerf.h"
+#include "esp_timer.h"
 
 namespace {
 struct Header {
@@ -16,9 +18,13 @@ struct Header {
     uint8_t reserved[24];
 };
 static_assert(sizeof(Header) == 64);
-constexpr size_t MAX_JPEG_BYTES = 131072; // Matches the bounded playback input slots.
-constexpr uint32_t MAX_PACK_BYTES = 64 * 1024 * 1024;
+constexpr size_t MAX_JPEG_BYTES = 131072; // JPEG frame limit; QOI has a separate bound.
+constexpr uint32_t MAX_JPEG_PACK_BYTES = 64 * 1024 * 1024;
 constexpr size_t READ_BUFFER_BYTES = 8192;
+constexpr size_t LARGE_READ_BUFFER_BYTES = 16384;
+// Display scratch is allocated before opening a pack (29,440 bytes today).
+// Keep at least 32 KiB contiguous DMA memory after the larger read allocation.
+constexpr size_t READ_DMA_RESERVE = 32768;
 }
 
 std::atomic<bool> CarPack::installing{false};
@@ -27,6 +33,7 @@ void CarPack::close()
 {
     if (_file) { fclose(_file); _file = nullptr; }
     heap_caps_free(_read_buffer); _read_buffer = nullptr;
+    _read_buffer_bytes = 0;
     _sector_size = 0; _file_position = UINT32_MAX;
     storage_service_release(&_lease);
     std::vector<Entry>().swap(_entries);
@@ -39,28 +46,35 @@ esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length)
     if (offset > _capacity || length > _capacity - offset) return ESP_ERR_INVALID_SIZE;
     if (!_file || !buffer) return ESP_ERR_INVALID_ARG;
     const int descriptor = fileno(_file);
+    auto seek = [&](uint32_t position) {
+        if (_file_position == position) return true;
+        const int64_t started = esp_timer_get_time();
+        const bool ok = ::lseek(descriptor, position, SEEK_SET) >= 0;
+        _seek_us += static_cast<uint32_t>(esp_timer_get_time() - started);
+        if (!ok) _file_position = UINT32_MAX;
+        return ok;
+    };
+    auto read_bytes = [&](void *target, size_t amount) {
+        const int64_t started = esp_timer_get_time();
+        const bool ok = ::read(descriptor, target, amount) == static_cast<ssize_t>(amount);
+        _io_us += static_cast<uint32_t>(esp_timer_get_time() - started); ++_io_calls;
+        if (!ok) _file_position = UINT32_MAX;
+        return ok;
+    };
     if (!_read_buffer) {
-        if (_file_position != offset && ::lseek(descriptor, offset, SEEK_SET) < 0) {
-            _file_position = UINT32_MAX; return ESP_FAIL;
-        }
-        if (::read(descriptor, buffer, length) != static_cast<ssize_t>(length)) {
-            _file_position = UINT32_MAX; return ESP_FAIL;
-        }
+        if (!seek(offset) || !read_bytes(buffer, length)) return ESP_FAIL;
         _file_position = offset + length;
         return ESP_OK;
     }
     auto *destination = static_cast<uint8_t *>(buffer);
     while (length) {
-        const auto plan = car_read_plan(offset, length, _capacity, _sector_size, READ_BUFFER_BYTES);
+        const auto plan = car_read_plan(offset, length, _capacity, _sector_size, _read_buffer_bytes);
         if (!plan.read_bytes) return ESP_ERR_INVALID_SIZE;
-        if (_file_position != plan.start && ::lseek(descriptor, plan.start, SEEK_SET) < 0) {
-            _file_position = UINT32_MAX; return ESP_FAIL;
-        }
-        if (::read(descriptor, _read_buffer, plan.read_bytes) != static_cast<ssize_t>(plan.read_bytes)) {
-            _file_position = UINT32_MAX; return ESP_FAIL;
-        }
+        if (!seek(plan.start) || !read_bytes(_read_buffer, plan.read_bytes)) return ESP_FAIL;
         _file_position = plan.start + plan.read_bytes;
+        const int64_t started = esp_timer_get_time();
         memcpy(destination, _read_buffer + plan.skip, plan.copy_bytes);
+        _copy_us += static_cast<uint32_t>(esp_timer_get_time() - started);
         destination += plan.copy_bytes; offset += plan.copy_bytes; length -= plan.copy_bytes;
     }
     return ESP_OK;
@@ -84,15 +98,42 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     setvbuf(_file, nullptr, _IONBF, 0);
     if (fseek(_file, 0, SEEK_END) != 0) { close(); return ESP_FAIL; }
     const long size = ftell(_file);
-    if (size < 64 || size > MAX_PACK_BYTES) { close(); return ESP_ERR_INVALID_SIZE; }
+    if (size < 64 || size > CarPack::QOI_MAX_PACK_BYTES) { close(); return ESP_ERR_INVALID_SIZE; }
     _capacity = static_cast<uint32_t>(size);
     _sector_size = bsp_sdcard ? bsp_sdcard->csd.sector_size : 0;
+    const size_t dma_before = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    const char *batch_status = "sector_unsupported";
     if (_sector_size && _sector_size <= READ_BUFFER_BYTES && READ_BUFFER_BYTES % _sector_size == 0) {
-        _read_buffer = static_cast<uint8_t *>(heap_caps_aligned_alloc(
-            64, READ_BUFFER_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        // Batch larger frame reads only when a substantial contiguous DMA
+        // reserve remains for the display. Low-memory opens keep the old size.
+        batch_status = "reserve_limit";
+        if (dma_before >= LARGE_READ_BUFFER_BYTES + READ_DMA_RESERVE + 64 &&
+            LARGE_READ_BUFFER_BYTES % _sector_size == 0) {
+            batch_status = "allocation_failed";
+            _read_buffer = static_cast<uint8_t *>(heap_caps_aligned_alloc(
+                64, LARGE_READ_BUFFER_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+            if (_read_buffer) {
+                if (heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= READ_DMA_RESERVE) {
+                    _read_buffer_bytes = LARGE_READ_BUFFER_BYTES;
+                    batch_status = "enabled";
+                } else {
+                    heap_caps_free(_read_buffer); _read_buffer = nullptr;
+                    batch_status = "post_allocation_reserve";
+                }
+            }
+        }
+        if (!_read_buffer) {
+            _read_buffer = static_cast<uint8_t *>(heap_caps_aligned_alloc(
+                64, READ_BUFFER_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+            if (_read_buffer) _read_buffer_bytes = READ_BUFFER_BYTES;
+        }
     }
+    ESP_LOGI("car_pack", "Read batch: status=%s dma_before=%u dma_after=%u reserve=%u",
+             batch_status, static_cast<unsigned>(dma_before),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(READ_DMA_RESERVE));
     ESP_LOGI("car_pack", "Reader: sector=%lu staging=%u fastseek_config=%d",
-             static_cast<unsigned long>(_sector_size), _read_buffer ? 8192 : 0,
+             static_cast<unsigned long>(_sector_size), static_cast<unsigned>(_read_buffer_bytes),
 #ifdef CONFIG_FATFS_USE_FASTSEEK
              1
 #else
@@ -113,7 +154,8 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     }
     const uint32_t table_bytes = header.count * sizeof(Entry);
     const uint32_t payload_start = sizeof(header) + table_bytes;
-    if (header.total > _capacity || header.total > MAX_PACK_BYTES || payload_start > header.total ||
+    const uint32_t max_pack_bytes = qoi ? CarPack::QOI_MAX_PACK_BYTES : MAX_JPEG_PACK_BYTES;
+    if (header.total > _capacity || header.total > max_pack_bytes || payload_start > header.total ||
         header.total != _capacity) { close(); return ESP_ERR_INVALID_SIZE; }
     _entries.resize(header.count);
     result = read(sizeof(header), _entries.data(), table_bytes);
@@ -124,7 +166,8 @@ esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool 
     for (uint32_t i = 0; i < header.count; ++i) {
         const Entry &entry = _entries[i];
         if (entry.index != i || entry.offset < previous_end || entry.offset > header.total ||
-            entry.size < (qoi ? 22u : 4u) || entry.size > (qoi ? 131072u : MAX_JPEG_BYTES) || entry.size > header.total - entry.offset) {
+            entry.size < (qoi ? 22u : 4u) || entry.size > (qoi ? CarPack::QOI_MAX_FRAME_BYTES : MAX_JPEG_BYTES) ||
+            entry.size > header.total - entry.offset) {
             close(); return ESP_ERR_INVALID_SIZE;
         }
         previous_end = entry.offset + entry.size;
@@ -172,9 +215,18 @@ esp_err_t CarPack::readFrame(uint32_t index, uint8_t *buffer, size_t capacity, s
     if (!buffer || index >= _count) return ESP_ERR_INVALID_ARG;
     const Entry &entry = _entries[index];
     if (entry.size > capacity) return ESP_ERR_INVALID_SIZE;
+    _seek_us = _io_us = _copy_us = _io_calls = 0;
     esp_err_t result = read(entry.offset, buffer, entry.size);
+    uint32_t crc_us = 0;
+    if (result == ESP_OK) {
+        const int64_t started = esp_timer_get_time();
+        const bool valid = esp_rom_crc32_le(0, buffer, entry.size) == entry.crc;
+        crc_us = static_cast<uint32_t>(esp_timer_get_time() - started);
+        if (!valid) result = ESP_ERR_INVALID_CRC;
+    }
+    car_perf_storage(_seek_us, _io_us, _copy_us, crc_us,
+                     result == ESP_OK ? entry.size : 0, _io_calls, result == ESP_OK);
     if (result != ESP_OK) return result;
-    if (esp_rom_crc32_le(0, buffer, entry.size) != entry.crc) return ESP_ERR_INVALID_CRC;
     length = entry.size;
     return ESP_OK;
 }

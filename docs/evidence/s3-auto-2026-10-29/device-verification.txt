@@ -1,0 +1,16 @@
+Post-replug verification attempt 03
+Date: 2026-10-29
+
+Live identity (esptool 5.3.1, COM10): ESP32-S3 revision v0.2, MAC 44:bd:8d:78:b8:5c, 16 MiB flash, 8 MiB PSRAM. Matches the specified board backup manifest.
+Candidate: 4,539,904 bytes, SHA256 76BFF1F0AF7EDECA02A4F91D53192FF5837F1FE4291C77B63C8D1157A11E62B5.
+
+Read-only device MD5 results:
+- App at 0x200000, all 4,539,904 bytes: matches candidate in five chunks (four 1 MiB chunks and one 345,600-byte chunk).
+- Static/protected ranges matching this board's full backup: boot/reserved 0x000000-0x007FFF; partition table 0x008000-0x008FFF; nvsfactory 0x009000-0x03AFFF; otadata 0x10D000-0x10EFFF; phy_init 0x10F000-0x10FFFF; model 0x110000-0x1FFFFF; unused factory gap 0x680000-0x87FFFF; preserved high range 0x880000-0xFFFFFF.
+- NVS 0x3B000-0x10CFFF differs from the historical full-flash backup. This is a runtime-variable partition and was not rewritten. The earlier flash-02 attempt has no recorded pre-write hashes for direct comparison; its post-write preservation check failed during serial digest transfer, so no claim is made about pre/post equality for NVS.
+- No flash.json success record was fabricated.
+
+Startup capture (capture_s3_startup.py exit 0): booted factory application; CarPack reported JPEG and QOI companion packs at 720 frames each, logged RGB565-preserving QOI selection, then Material ready 720 frames, 448x368. Auto supply log reported forward complete-frame buffer=3, sample=40ms, preroll=80ms, 13.5s target.
+- Startup mode is explicitly default Touch with no autoplay. Auto format comparison has not started; awaiting user to switch to Auto.
+
+No flash write, SD operation, AUTORUN, BENCH, or performance command was performed in this attempt. Serial capture process exited and COM10 was closed.

@@ -3,6 +3,8 @@
 #include "CarViewControl.hpp"
 #include "CarMotionControl.hpp"
 #include "CarMotionFilter.hpp"
+#include "CarMotionTiming.hpp"
+#include "CarAutoSchedule.hpp"
 #include "CarMotionFramePolicy.hpp"
 #include "CarFrameCache.hpp"
 #include "CarReadPipeline.hpp"
@@ -27,7 +29,7 @@ extern const lv_image_dsc_t car_launcher_icon;
 
 namespace esp_brookesia::apps {
 namespace {
-constexpr size_t JPEG_CAPACITY = 131072; // bounded input for JPEG or QOI companion
+constexpr size_t FRAME_INPUT_CAPACITY = CarPack::QOI_MAX_FRAME_BYTES;
 constexpr size_t PIXEL_CAPACITY = 2 * 1024 * 1024;
 const char *TAG = "car_app";
 constexpr uint32_t SETTINGS_BG = 0x000000;
@@ -70,15 +72,17 @@ bool CarDisplay::run()
 {
     if (!_stopped.load() || _root || !init()) return false;
     ESP_LOGI(TAG, "Entering SD car app; default Touch; strip landscape, tap controls, no autoplay");
-    _stop.store(false); _paused.store(false); _count.store(0);
+    _stop.store(false); _paused.store(false); _count.store(0); _touch_trace.store(false);
     _codec_requested.store(false); _codec_running.store(false); _codec_cancel.store(false);
     _requested.store(0); _epoch.fetch_add(1);
     _latest_requested.store(0); _previous_request = UINT32_MAX; _prefetch_direction.store(1);
     _tilt.store(false); _motion_error.store(ESP_OK);
     _motion_rate_milli.store(0);
     _motion_presented_view.store(0);
+    _presented_epoch.store(UINT32_MAX);
     _selected = 0; _front = 0; _dragging = false; _drag_pixels = 0;
-    _inertia.cancel();
+    _inertia.cancel(); _auto_running = false;
+    _auto_control.reset(lv_tick_get());
     _ui_was_gated = false;
     _force_full = true;
     _cycle_tick = lv_tick_get();
@@ -124,17 +128,16 @@ bool CarDisplay::run()
         _stopped.store(true);
         lv_label_set_text(_status, "Not enough memory to start car viewer");
     }
-    _motion_stopped.store(false);
-    if (xTaskCreate(motionTask, "car_motion", 6144, this, 2, nullptr) != pdPASS) {
-        _motion_stopped.store(true);
-        _motion_error.store(ESP_ERR_NO_MEM);
-    }
+    // Auto is driven by gestures and the GUI timer; no IMU task is started.
+    _motion_stopped.store(true);
     return true;
 }
 bool CarDisplay::back() { return notifyCoreClosed(); }
 bool CarDisplay::pause()
 {
     _inertia.cancel(); _dragging = false;
+    if (_touch_trace.exchange(false)) car_motion_trace_stop();
+    if (_tilt.load()) _epoch.fetch_add(1);
     _paused.store(true);
     if (_timer) lv_timer_pause(_timer);
     return true;
@@ -142,7 +145,9 @@ bool CarDisplay::pause()
 bool CarDisplay::resume()
 {
     _force_full = true;
+    _presented_epoch.store(UINT32_MAX);
     _cycle_tick = lv_tick_get();
+    resetAutoInput();
     _paused.store(false);
     if (_timer) lv_timer_resume(_timer);
     requestFrame(_selected);
@@ -151,6 +156,8 @@ bool CarDisplay::resume()
 bool CarDisplay::close()
 {
     _inertia.cancel(); _dragging = false;
+    _touch_trace.store(false);
+    car_motion_trace_stop();
     _stop.store(true);
     if (_signal) xSemaphoreGive(_signal);
     const TickType_t started = xTaskGetTickCount();
@@ -210,36 +217,92 @@ void CarDisplay::freePending(Pending *pending)
     freeFrame(pending->frame);
     delete pending;
 }
+void CarDisplay::resetAutoInput()
+{
+    // Resume from the picture actually shown, without accumulating hidden time.
+    _auto_control.reset(lv_tick_get());
+    if (_tilt.load() && !_benchmark.load()) {
+        _selected = _motion_presented_view.load();
+        _prefetch_direction.store(_auto_direction > 0 ? -1 : 1);
+        _epoch.fetch_add(1);
+    }
+}
 void CarDisplay::publishFrame(Frame *frame)
 {
+    // Auto repeatedly follows a moving target. Avoid redoing comparison and
+    // publication for a view already displayed or waiting for the GUI.
+    // A forced redraw invalidates _presented_epoch (or advances _epoch), so
+    // screen recovery can still publish the same index again.
+    const bool auto_live = _tilt.load() && !_benchmark.load() && frame->error == ESP_OK;
+    if (auto_live && _presented_epoch.load() == frame->epoch &&
+        _motion_presented_view.load() == frame->index) {
+        car_perf_work(2); freeFrame(frame); return;
+    }
+    if (auto_live) {
+        portENTER_CRITICAL(&_pending_lock);
+        const Pending *queued = _pending.load();
+        const bool duplicate = queued && queued->frame && queued->frame->error == ESP_OK &&
+            queued->frame->epoch == frame->epoch && queued->frame->index == frame->index;
+        portEXIT_CRITICAL(&_pending_lock);
+        if (duplicate) { car_perf_work(2); freeFrame(frame); return; }
+    }
     auto *pending = new (std::nothrow) Pending();
     if (!pending) { freeFrame(frame); return; }
     pending->frame = frame;
-    portENTER_CRITICAL(&_comparison_lock);
-    pending->base = _comparison_frame;
-    if (pending->base) pending->base->references.fetch_add(1);
-    portEXIT_CRITICAL(&_comparison_lock);
+    if (!pending->base) {
+        portENTER_CRITICAL(&_comparison_lock);
+        pending->base = _comparison_frame;
+        if (pending->base) pending->base->references.fetch_add(1);
+        portEXIT_CRITICAL(&_comparison_lock);
+    }
     auto *base = pending->base;
     if (base && frame->error == ESP_OK && base->epoch == frame->epoch &&
         base->image.header.w == frame->image.header.w && base->image.header.h == frame->image.header.h) {
-        if (_tilt.load() && _motion_rate_milli.load()) {
-            pending->plan = car_dirty_plan(reinterpret_cast<uint16_t *>(base->pixels),
-                reinterpret_cast<uint16_t *>(frame->pixels), frame->image.header.w, frame->image.header.h);
-            pending->dirty = pending->plan.bounds; pending->banded = true;
-        } else {
-            bool found=false;
-            for(const auto &memo : _dirty_memo) if(memo.epoch==frame->epoch && memo.from==base->index && memo.to==frame->index) {
-                pending->dirty=memo.region; found=true; break;
-            }
-            if(!found) {
-                pending->dirty = car_dirty_region(reinterpret_cast<uint16_t *>(base->pixels),
-                    reinterpret_cast<uint16_t *>(frame->pixels), frame->image.header.w, frame->image.header.h);
-                auto &memo=_dirty_memo[_dirty_memo_next++ % 16];
-                memo={frame->epoch,base->index,frame->index,pending->dirty};
-            }
+        pending->banded = (_tilt.load() && _motion_rate_milli.load()) || _benchmark.load() == 0;
+        bool found=false;
+        for(const auto &memo : _dirty_memo) if(memo.epoch==frame->epoch && memo.from==base->index && memo.to==frame->index) {
+            pending->plan=memo.plan; found=true; break;
         }
+        if(!found) {
+            if (pending->banded) {
+                pending->plan = car_dirty_plan(reinterpret_cast<uint16_t *>(base->pixels),
+                    reinterpret_cast<uint16_t *>(frame->pixels), frame->image.header.w, frame->image.header.h);
+            } else {
+                pending->plan.bounds = car_dirty_region(reinterpret_cast<uint16_t *>(base->pixels),
+                    reinterpret_cast<uint16_t *>(frame->pixels), frame->image.header.w, frame->image.header.h);
+            }
+            auto &memo=_dirty_memo[_dirty_memo_next++ % 16];
+            memo={frame->epoch,base->index,frame->index,pending->plan};
+        }
+        pending->dirty = pending->plan.bounds;
     }
-    freePending(_pending.exchange(pending));
+    // GUI owns pending immediately after exchange; retain trace metadata before
+    // transferring ownership, never dereference frame after publication.
+    const bool trace = (_tilt.load() || _touch_trace.load()) && frame->error == ESP_OK;
+    const uint32_t trace_index = frame->index, trace_epoch = frame->epoch;
+    portENTER_CRITICAL(&_pending_lock);
+    Pending *queued = _pending.load();
+    const bool retain_progress = auto_live && queued && queued->frame &&
+        queued->frame->error == ESP_OK && queued->frame->epoch == frame->epoch &&
+        frame->epoch == _epoch.load() &&
+        car_touch_keep_pending(_motion_presented_view.load(), queued->frame->index,
+            frame->index, _latest_requested.load(), _count.load(), _prefetch_direction.load());
+    if (retain_progress) {
+        portEXIT_CRITICAL(&_pending_lock);
+        car_perf_work(1);
+        freePending(pending);
+        return;
+    }
+    Pending *replaced = _pending.exchange(pending);
+    portEXIT_CRITICAL(&_pending_lock);
+    if (trace) {
+        car_motion_trace_record(CAR_TRACE_PUBLISH, trace_index, trace_epoch, 0);
+        if (replaced && replaced->frame)
+            car_motion_trace_record(CAR_TRACE_REPLACED, replaced->frame->index,
+                replaced->frame->epoch, trace_index);
+    }
+    if (replaced) car_perf_work(3);
+    freePending(replaced);
 }
 void CarDisplay::workerTask(void *context)
 {
@@ -266,14 +329,25 @@ void CarDisplay::motionLoop()
     CarMotionFilter filter;
     int previous_direction = 0;
     int64_t previous = esp_timer_get_time(), report = previous;
+    TickType_t sample_anchor = xTaskGetTickCount();
+    const TickType_t sample_period = std::max<TickType_t>(1, pdMS_TO_TICKS(16));
+    uint64_t sample_total_us = 0;
+    uint32_t sample_intervals = 0, sample_max_us = 0;
     while (!_stop.load()) {
-        vTaskDelay(pdMS_TO_TICKS(16));
+        sample_anchor = car_motion_sample_anchor(xTaskGetTickCount(), sample_anchor, sample_period);
+        xTaskDelayUntil(&sample_anchor, sample_period);
         if (_benchmark.load() >= 8) continue; // USB supplies repeatable Motion demand, without IMU input.
         if (!_tilt.load() || _paused.load() || screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load()) {
-            _motion_rate_milli.store(0);
-            if (active) { qmi8658_enable_sensors(&imu, QMI8658_DISABLE_ALL); active = false; }
+            portENTER_CRITICAL(&_request_lock);
+            if (!_benchmark.load()) _motion_rate_milli.store(0);
+            portEXIT_CRITICAL(&_request_lock);
+            if (active) {
+                car_motion_trace_record(CAR_TRACE_TARGET, _tilt_request.load(), _epoch.load(), 0);
+                qmi8658_enable_sensors(&imu, QMI8658_DISABLE_ALL); active = false;
+            }
             continue;
         }
+        const uint32_t sample_session = _tilt_session.load(), sample_epoch = _epoch.load();
         esp_err_t result = ESP_OK;
         if (!imu.dev_handle) {
             auto bus = bsp_i2c_get_handle();
@@ -302,7 +376,12 @@ void CarDisplay::motionLoop()
         if (result == ESP_OK) result = qmi8658_read_accel(&imu, &ax, &ay, &az);
         if (result == ESP_OK) result = qmi8658_read_gyro(&imu, &gx, &gy, &gz);
         if (result != ESP_OK) {
-            _motion_error.store(result); _tilt.store(false);
+            portENTER_CRITICAL(&_request_lock);
+            if (_tilt.load() && !_stop.load() && !_benchmark.load() &&
+                sample_session == _tilt_session.load() && sample_epoch == _epoch.load()) {
+                _motion_error.store(result); _motion_rate_milli.store(0); _tilt.store(false);
+            }
+            portEXIT_CRITICAL(&_request_lock);
             if (imu.dev_handle) {
                 qmi8658_enable_sensors(&imu, QMI8658_DISABLE_ALL);
                 i2c_master_bus_rm_device(imu.dev_handle);
@@ -312,11 +391,15 @@ void CarDisplay::motionLoop()
         }
         float angle = std::atan2(-ax, std::sqrt(ay * ay + az * az)) * 57.2957795f;
         int64_t now = esp_timer_get_time();
-        if (session != _tilt_session.load()) {
-            session = _tilt_session.load(); samples = 0; neutral = bias = 0;
+        if (!_tilt.load() || _benchmark.load() || sample_session != _tilt_session.load() || sample_epoch != _epoch.load()) {
+            previous = now; continue;
+        }
+        if (session != sample_session) {
+            session = sample_session; samples = 0; neutral = bias = 0;
+            sample_total_us = sample_intervals = sample_max_us = 0;
         }
         if (samples < 16) {
-            _motion_rate_milli.store(0);
+            requestMotionFrame(_tilt_request.load(), 0, sample_session, sample_epoch);
             neutral += angle; bias += gy; ++samples; previous = now;
             if (samples == 16) {
                 neutral /= 16; bias /= 16; filter.reset(neutral);
@@ -326,7 +409,11 @@ void CarDisplay::motionLoop()
             }
             continue;
         }
-        float dt = std::min((now - previous) / 1000000.0f, 0.1f);
+        const uint32_t interval_us = static_cast<uint32_t>(now - previous);
+        car_motion_trace_record(CAR_TRACE_SAMPLE, _tilt_request.load(), sample_epoch, interval_us);
+        sample_total_us += interval_us; ++sample_intervals;
+        sample_max_us = std::max(sample_max_us, interval_us);
+        float dt = std::min(interval_us / 1000000.0f, 0.1f);
         previous = now;
         const float relative = filter.update(angle, gy - bias, dt);
         const double effective_rate = motion.speed(relative);
@@ -337,11 +424,13 @@ void CarDisplay::motionLoop()
             motion.reset(_motion_presented_view.load(), _count.load());
             previous_direction = direction;
         }
-        _motion_rate_milli.store(static_cast<int32_t>(effective_rate * 1000));
-        _tilt_request.store(motion.advance(relative, dt));
+        requestMotionFrame(motion.advance(relative, dt), static_cast<int32_t>(effective_rate * 1000),
+                           sample_session, sample_epoch);
         if (now - report > 2000000) {
-            ESP_LOGI(TAG, "Motion angle %.2f deg; request_rate %.2f views/s; speed_scale=2/3; frame %lu", relative,
-                     effective_rate, static_cast<unsigned long>(_tilt_request.load()));
+            ESP_LOGD(TAG, "Motion angle %.2f deg; request_rate %.2f views/s; speed_scale=2/3; frame %lu; sample_avg_ms=%.2f sample_max_ms=%.2f direct=1", relative,
+                     effective_rate, static_cast<unsigned long>(_tilt_request.load()),
+                     sample_intervals ? sample_total_us / (1000.0 * sample_intervals) : 0, sample_max_us / 1000.0);
+            sample_total_us = sample_intervals = sample_max_us = 0;
             report = now;
         }
     }
@@ -357,7 +446,7 @@ void CarDisplay::workerLoop()
     _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());
     uint8_t *input = nullptr;
     if (result == ESP_OK) {
-        input = static_cast<uint8_t *>(heap_caps_malloc(JPEG_CAPACITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        input = static_cast<uint8_t *>(heap_caps_malloc(FRAME_INPUT_CAPACITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (!input) result = ESP_ERR_NO_MEM;
     }
     if (result != ESP_OK) {
@@ -380,9 +469,9 @@ void CarDisplay::workerLoop()
     if (jpeg_dec_open(&config, &decoder) != JPEG_ERR_OK) {
         heap_caps_free(input); return;
     }
-    auto reader = std::make_unique<CarReadPipeline>(pack, input, JPEG_CAPACITY);
+    auto reader = std::make_unique<CarReadPipeline>(pack, input, FRAME_INPUT_CAPACITY);
     ESP_LOGI(TAG, "SD/decode overlap: %s; two bounded input slots", reader->start() ? "enabled" : "serial fallback");
-    int64_t decode_estimate_us = 40000;
+    ESP_LOGI(TAG, "Auto supply: constant-speed input, shared Touch reader/cache/publication; trace=128");
     unsigned storage_mode = 0;
     bool qoi_failed = false;
     int64_t stats_started = esp_timer_get_time(), read_us = 0, decode_us = 0;
@@ -405,7 +494,7 @@ void CarDisplay::workerLoop()
             if(pack.openPreferred(_stop)!=ESP_OK) break;
             _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());
             _epoch.fetch_add(1); _requested.store(_latest_requested.load());
-            reader = std::make_unique<CarReadPipeline>(pack, input, JPEG_CAPACITY); reader->start();
+            reader = std::make_unique<CarReadPipeline>(pack, input, FRAME_INPUT_CAPACITY); reader->start();
             storage_mode = 0;
             continue;
         }
@@ -415,12 +504,15 @@ void CarDisplay::workerLoop()
             if(result != ESP_OK) break;
             _using_qoi.store(pack.qoi());
             _epoch.fetch_add(1); _requested.store(_latest_requested.load());
-            reader = std::make_unique<CarReadPipeline>(pack,input,JPEG_CAPACITY);reader->start();
+            reader = std::make_unique<CarReadPipeline>(pack,input,FRAME_INPUT_CAPACITY);reader->start();
             storage_mode = mode;
             continue;
         }
         if (cache_epoch != epoch) {
             clear_cache(); cache_epoch = epoch; blocked_prefetch = UINT32_MAX;
+            // Storage-mode transitions also advance epoch after the GUI starts
+            // a diagnostic. Bind timing to the epoch that owns actual frames.
+            if (_tilt.load()) car_motion_trace_begin(epoch);
         }
         if (_paused.load() || screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load() || _benchmark.load() == 1) {
             xSemaphoreTake(_signal, pdMS_TO_TICKS(100));
@@ -430,15 +522,16 @@ void CarDisplay::workerLoop()
         bool prefetch = false;
         const uint32_t target = _latest_requested.load();
         const int direction = _prefetch_direction.load();
-        const bool moving_motion = _tilt.load() && _motion_rate_milli.load() && (mode == 0 || mode >= 8);
-        if (index >= pack.count() && cache_enabled && !moving_motion && target != blocked_prefetch && cache.peek(target)) {
-            // Only a small neighborhood: two ahead, one behind. A new target
-            // wins before the next speculative decode; no FIFO of old gestures.
-            for (int step : {direction, direction * 2, -direction}) {
-                // Forward preparation has priority during held Motion. The LRU
-                // already retains visited views for a reversal; Touch keeps all 3.
-                if (_tilt.load() && _motion_rate_milli.load() && step == -direction) continue;
-                const uint32_t candidate = car_neighbor(target, step, pack.count());
+        // Normal Touch and Auto differ only in their target producer.
+        // USB Motion pressure diagnostics retain their existing path.
+        const bool moving_motion = _tilt.load() && _motion_rate_milli.load() && mode >= 8;
+        const bool touch_mode = mode == 0;
+        if ((touch_mode || moving_motion) && index < pack.count()) index = target;
+        if (index >= pack.count() && cache_enabled && !moving_motion &&
+            target != blocked_prefetch && cache.peek(target)) {
+            // Same bounded neighborhood and demand priority for Touch and Auto.
+            for (int step : {1, 2, -1}) {
+                const uint32_t candidate = car_neighbor(target, direction * step, pack.count());
                 if (mode == 4 && (candidate + pack.count() - _bench_cache_base.load()) % pack.count() >= 8) continue;
                 if (!cache.peek(candidate)) { index = candidate; prefetch = true; break; }
             }
@@ -447,11 +540,38 @@ void CarDisplay::workerLoop()
             xSemaphoreTake(_signal, pdMS_TO_TICKS(100));
             continue;
         }
+        auto motion_frame_allowed = [&](uint32_t candidate) {
+            return _tilt.load() && epoch == _epoch.load() &&
+                car_motion_read_state(_motion_presented_view.load(), candidate, _latest_requested.load(),
+                    pack.count(), _motion_rate_milli.load()) == 1;
+        };
+        auto follow_motion_target = [&]() {
+            const uint32_t latest = _latest_requested.load();
+            if (moving_motion && motion_frame_allowed(latest)) {
+                uint32_t empty = UINT32_MAX;
+                _requested.compare_exchange_strong(empty, latest);
+            }
+        };
         if (cache_enabled && !prefetch) {
-            if (Frame *cached = cache.find(index)) {
+            Frame *cached = cache.find(index);
+            if (cached) {
+                if (moving_motion && !motion_frame_allowed(cached->index)) {
+                    car_perf_motion_drop(CAR_MOTION_AFTER_DECODE);
+                    follow_motion_target(); continue;
+                }
                 car_perf_cache(true);
                 cached->references.fetch_add(1); // pending owns a distinct reference
                 publishFrame(cached);
+                // A cache hit bypasses the normal decode-tail handoff. Auto
+                // still needs to converge if its target changed during lookup.
+                if (mode == 0 && _tilt.load()) {
+                    const uint32_t latest = _latest_requested.load();
+                    if (index != latest) {
+                        uint32_t empty = UINT32_MAX;
+                        _requested.compare_exchange_strong(empty, latest);
+                    }
+                }
+                if (moving_motion && cached->index != _latest_requested.load()) follow_motion_target();
                 continue;
             }
             car_perf_cache(false);
@@ -470,11 +590,33 @@ void CarDisplay::workerLoop()
         frame->index = index;
         int64_t started = esp_timer_get_time();
         size_t input_bytes = 0;
-        auto *slot = moving_motion ? reader->takeMotion(index, epoch, pack.count(),
-            _motion_presented_view, _latest_requested, _motion_rate_milli, _epoch, _stop) :
-            reader->take(index, epoch, _stop);
-        if (!slot) { freeFrame(frame); if (_stop.load()) break; continue; }
+        const bool touch_demand = touch_mode && !prefetch;
+        auto *slot = moving_motion ? reader->takeMotionLatest(epoch, pack.count(),
+            _motion_presented_view, _latest_requested, _prefetch_direction, _motion_rate_milli, _epoch, _stop) :
+            touch_demand ? reader->takeTouch(epoch, pack.count(), _motion_presented_view,
+                _latest_requested, _prefetch_direction, _epoch, _stop) : reader->take(index, epoch, _stop);
+        if (!slot) {
+            freeFrame(frame); if (_stop.load()) break;
+            follow_motion_target(); continue;
+        }
         index = slot->index; frame->index = index;
+        if (touch_demand || (moving_motion && !prefetch)) {
+            // The reader may have followed a newer request while reading. Clear
+            // only that consumed request, never a different/newer target.
+            uint32_t consumed = index;
+            _requested.compare_exchange_strong(consumed, UINT32_MAX);
+        }
+        auto follow_touch_target = [&]() {
+            const uint32_t latest = _latest_requested.load();
+            if (touch_demand && index != latest) {
+                uint32_t empty = UINT32_MAX;
+                _requested.compare_exchange_strong(empty, latest);
+            }
+        };
+        auto touch_frame_allowed = [&]() {
+            return car_touch_read_state(_motion_presented_view.load(), index, _latest_requested.load(),
+                pack.count(), _prefetch_direction.load()) == 1;
+        };
         frame->error = slot->error;
         input_bytes = slot->length;
         read_us += slot->elapsed;
@@ -482,19 +624,36 @@ void CarDisplay::workerLoop()
             screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load()) {
             reader->release(slot); freeFrame(frame); continue;
         }
+        if (moving_motion && !prefetch && !motion_frame_allowed(index)) {
+            car_perf_motion_drop(CAR_MOTION_BEFORE_DECODE);
+            car_motion_trace_record(CAR_TRACE_DROP, index, epoch, CAR_MOTION_BEFORE_DECODE);
+            follow_motion_target(); reader->release(slot); freeFrame(frame); continue;
+        }
+        if (touch_demand && !touch_frame_allowed()) {
+            car_perf_work(0);
+            follow_touch_target(); reader->release(slot); freeFrame(frame); continue;
+        }
         if (prefetch && (_stop.load() || _paused.load() || epoch != _epoch.load() ||
             screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load() ||
             (_latest_requested.load() != target && _latest_requested.load() != index) ||
             _prefetch_direction.load() != direction)) {
             car_perf_prefetch(true); reader->release(slot); freeFrame(frame); continue;
         }
-        // Predict input demand only. This does not slow the Motion controller.
+        // Overlap the next useful input with decode for both Touch and Auto.
         uint32_t ahead = car_neighbor(index, mode == 3 || mode == 7 ? -1 : direction, pack.count());
-        if ((mode == 0 || mode >= 8) && _tilt.load() && _motion_rate_milli.load()) {
-            const int64_t travel = -static_cast<int64_t>(_motion_rate_milli.load()) * decode_estimate_us / 1000000000;
-            ahead = car_neighbor(_tilt_request.load(), static_cast<int>(travel), pack.count());
+        if (moving_motion) {
+            ahead = _latest_requested.load();
+        } else if (touch_demand) {
+            const uint32_t latest = _latest_requested.load();
+            ahead = latest != index ? latest : car_neighbor(index, _prefetch_direction.load(), pack.count());
         }
-        if (mode != 4 && ahead != index && (!cache_enabled || !cache.peek(ahead))) reader->offer(ahead, epoch);
+        if (mode != 4 && ahead != index && (!cache_enabled || !cache.peek(ahead))) {
+            if (touch_demand) reader->offerTouch(ahead, epoch);
+            else if (moving_motion) {
+                if (motion_frame_allowed(ahead)) reader->offerTouch(ahead, epoch);
+            }
+            else reader->offer(ahead, epoch);
+        }
         started = esp_timer_get_time();
         jpeg_dec_io_t io = {};
         io.inbuf = slot->data; io.inbuf_len = static_cast<int>(input_bytes);
@@ -529,22 +688,24 @@ void CarDisplay::workerLoop()
             frame->image.data_size = output_bytes;
             frame->image.data = frame->pixels;
         }
-        car_perf_jpeg(esp_timer_get_time() - started, frame->error == ESP_OK);
-        decode_estimate_us = (decode_estimate_us * 3 + esp_timer_get_time() - started) / 4;
+        const uint32_t decode_elapsed = static_cast<uint32_t>(esp_timer_get_time() - started);
+        car_perf_jpeg(decode_elapsed, frame->error == ESP_OK);
+        if ((_tilt.load() && mode == 0) || moving_motion || (_touch_trace.load() && mode == 0))
+            car_motion_trace_record(CAR_TRACE_DECODE, index, epoch, decode_elapsed);
         reader->release(slot);
         if(frame->error != ESP_OK && pack.qoi() && cache_enabled) {
             ESP_LOGW(TAG,"QOI companion failed; returning to original JPEG");
             reader.reset(); clear_cache(); freeFrame(frame); qoi_failed=true; _qoi_available.store(false);
             if(pack.open(_stop)!=ESP_OK) break;
             _using_qoi.store(false); _epoch.fetch_add(1); _requested.store(_latest_requested.load());
-            reader=std::make_unique<CarReadPipeline>(pack,input,JPEG_CAPACITY);reader->start();
+            reader=std::make_unique<CarReadPipeline>(pack,input,FRAME_INPUT_CAPACITY);reader->start();
             continue;
         }
         decode_us += esp_timer_get_time() - started;
         ++decoded;
         int64_t stats_now = esp_timer_get_time();
         if (stats_now - stats_started >= 5000000) {
-            ESP_LOGI(TAG, "Decode stats: %lu frames/%.2fs; SD %.2fms, JPEG %.2fms per frame",
+            ESP_LOGD(TAG, "Decode stats: %lu frames/%.2fs; SD %.2fms, JPEG %.2fms per frame",
                      static_cast<unsigned long>(decoded), (stats_now - stats_started) / 1000000.0,
                      read_us / (1000.0 * decoded), decode_us / (1000.0 * decoded));
             stats_started = stats_now; read_us = decode_us = 0; decoded = 0;
@@ -563,6 +724,10 @@ void CarDisplay::workerLoop()
             frame->references.fetch_add(1); // cache's reference
             freeFrame(cache.insert(index, frame));
         }
+        if (touch_demand && frame->error == ESP_OK && !touch_frame_allowed()) {
+            car_perf_work(1);
+            follow_touch_target(); freeFrame(frame); continue;
+        }
         if (prefetch) {
             uint32_t waiting = index;
             if (_requested.compare_exchange_strong(waiting, UINT32_MAX)) {
@@ -576,7 +741,15 @@ void CarDisplay::workerLoop()
                 latest->references.fetch_add(1); freeFrame(frame); frame = latest;
             }
         }
+        if (moving_motion && frame->error == ESP_OK && !motion_frame_allowed(frame->index)) {
+            car_perf_motion_drop(CAR_MOTION_AFTER_DECODE);
+            car_motion_trace_record(CAR_TRACE_DROP, frame->index, epoch, CAR_MOTION_AFTER_DECODE);
+            follow_motion_target(); freeFrame(frame); vTaskDelay(1); continue;
+        }
+        const bool follow_motion = moving_motion && frame->index != _latest_requested.load();
         publishFrame(frame);
+        follow_touch_target();
+        if (follow_motion) follow_motion_target();
         // A fully overlapped read can leave this core permanently runnable.
         // Preserve one tick for IDLE1 rather than disabling its watchdog.
         vTaskDelay(1);
@@ -588,13 +761,46 @@ void CarDisplay::workerLoop()
 }
 void CarDisplay::requestFrame(uint32_t index)
 {
+    portENTER_CRITICAL(&_request_lock);
+    queueFrameLocked(index);
+    portEXIT_CRITICAL(&_request_lock);
+    if ((_touch_trace.load() || _tilt.load()) && !_benchmark.load()) {
+        // Shared Touch/Auto trace encodes direction; derive speed from timestamps.
+        const int32_t direction = _prefetch_direction.load() < 0 ? 1 : -1;
+        car_motion_trace_record(CAR_TRACE_TARGET, index, _epoch.load(), static_cast<uint32_t>(direction));
+    }
+    if (_signal) xSemaphoreGive(_signal);
+}
+void CarDisplay::queueFrameLocked(uint32_t index)
+{
     if (_codec_running.load()) _codec_cancel.store(true);
     const uint32_t count = _count.load();
     _prefetch_direction.store(car_request_direction(_previous_request, index, count, _prefetch_direction.load()));
     _previous_request = index;
     _latest_requested.store(index);
     _requested.store(index);
-    if (_signal) xSemaphoreGive(_signal);
+}
+void CarDisplay::requestMotionFrame(uint32_t index, int32_t rate, uint32_t session, uint32_t epoch)
+{
+    bool changed = false;
+    portENTER_CRITICAL(&_request_lock);
+    // A sensor read may finish after Touch/close/benchmark or a new calibration
+    // session has started. Only the still-active Motion session may submit it.
+    if (_tilt.load() && !_stop.load() && !_paused.load() && !_controls_visible.load() &&
+        !_benchmark.load() && session == _tilt_session.load() && epoch == _epoch.load()) {
+        const int32_t old_rate = _motion_rate_milli.load();
+        const auto direction = [](int32_t value) { return value > 0 ? 1 : value < 0 ? -1 : 0; };
+        changed = index != _latest_requested.load() || direction(rate) != direction(old_rate);
+        _tilt_request.store(index);
+        _motion_rate_milli.store(rate);
+        if (changed) {
+            queueFrameLocked(index);
+            if (rate) _prefetch_direction.store(rate > 0 ? -1 : 1);
+        }
+    }
+    portEXIT_CRITICAL(&_request_lock);
+    if (changed) car_motion_trace_record(CAR_TRACE_TARGET, index, epoch, static_cast<uint32_t>(rate));
+    if (changed && _signal) xSemaphoreGive(_signal);
 }
 void CarDisplay::timerCallback(lv_timer_t *timer)
 {
@@ -604,15 +810,25 @@ void CarDisplay::tick()
 {
     if (screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load()) {
         _inertia.cancel(); _dragging = false;
+        if (!_ui_was_gated && _tilt.load()) _epoch.fetch_add(1);
         _ui_was_gated = true;
         _force_full = true;
+        _presented_epoch.store(UINT32_MAX);
+        _auto_control.reset(lv_tick_get());
         if (_benchmark.load()) endBenchmark();
         return;
     }
     // A demand decode may have been discarded while gated. On resume, submit
     // the current view again even if no new drag/motion sample has arrived.
-    if (_ui_was_gated) { _ui_was_gated = false; requestFrame(_selected); }
+    if (_ui_was_gated) { _ui_was_gated = false; resetAutoInput(); requestFrame(_selected); }
     const uint32_t now = lv_tick_get();
+    if (_tilt.load() && !_benchmark.load() && _auto_running && _auto_direction && _count.load()) {
+        const int32_t frames = _auto_control.advance(now, _count.load(), _auto_direction);
+        if (frames) {
+            _selected = car_frame_step(_selected, frames, _count.load());
+            requestFrame(_selected);
+        }
+    } else _auto_control.reset(now);
     if (_benchmark.load() >= 8 && _count.load()) {
         const int rate = _benchmark.load() == 8 ? 40 : 80;
         _motion_rate_milli.store(rate * 1000);
@@ -652,14 +868,32 @@ void CarDisplay::tick()
             return;
         }
     }
+    portENTER_CRITICAL(&_pending_lock);
     Pending *pending = _pending.exchange(nullptr);
+    portEXIT_CRITICAL(&_pending_lock);
     Frame *frame = pending ? pending->frame : nullptr;
     if (pending) pending->frame = nullptr; // transfer its reference to GUI
-    // A completed old-direction decode must not move the car after reversal or
-    // neutral. Frame pixels/cache metadata remain immutable; no extra image copy.
-    if (frame && frame->error == ESP_OK && _tilt.load() && (_benchmark.load() == 0 || _benchmark.load() >= 8) && _shown[0] &&
+    // The worker may finish the same view while GUI ownership is changing.
+    // Keep this final guard in the GUI, where _force_full and _shown are owned.
+    if (frame && frame->error == ESP_OK && _tilt.load() && !_benchmark.load() &&
+        !_force_full && _shown[0] && _shown[0]->epoch == frame->epoch &&
+        _shown[0]->index == frame->index) {
+        car_perf_work(2);
+        freeFrame(frame); frame = nullptr;
+    }
+    // Fixed-rate USB Motion diagnostics retain their signed-rate frame policy.
+    if (frame && frame->error == ESP_OK && _tilt.load() && _benchmark.load() >= 8 && _shown[0] &&
         !car_motion_frame_allowed(_shown[0]->index, frame->index, _count.load(), _motion_rate_milli.load())) {
         freeFrame(frame); frame = nullptr;
+    }
+    if (frame && frame->error == ESP_OK && !_benchmark.load() && _shown[0] &&
+        car_touch_read_state(_shown[0]->index, frame->index, _selected, _count.load(),
+            _prefetch_direction.load()) != 1) {
+        car_perf_work(4);
+        freeFrame(frame); frame = nullptr;
+        // The GUI may reverse after worker publication. Re-submit demand so a
+        // rejected late frame cannot leave Touch/Auto idle before the final view.
+        requestFrame(_selected);
     }
     if (frame) {
         if (frame->epoch != _epoch.load()) freeFrame(frame);
@@ -689,6 +923,9 @@ void CarDisplay::tick()
             freeFrame(_shown[next]);
             _shown[next] = frame;
             _motion_presented_view.store(frame->index);
+            _presented_epoch.store(frame->epoch);
+            if (_tilt.load() || _touch_trace.load()) car_motion_trace_record(CAR_TRACE_GUI, frame->index, frame->epoch,
+                !partial ? 0 : pending->dirty.empty() ? 3 : pending->banded ? 2 : 1);
             if (!partial) {
                 lv_image_set_src(_image[next], &_display_image);
                 lv_obj_center(_image[next]);
@@ -728,11 +965,9 @@ void CarDisplay::tick()
     }
     freePending(pending);
     if (now - _stats_tick >= 5000) {
-        if (!_benchmark.load()) {
-            _bench_report = _stats_tick;
-            reportPerformance("INTERACTIVE");
-        }
-        ESP_LOGI(TAG, "Display stats: %lu frames/%lums; frame %lu",
+        // Routine console output can wait for the USB host while holding the
+        // GUI lock. Explicit benchmarks retain their INFO-level reports.
+        ESP_LOGD(TAG, "Display stats: %lu frames/%lums; frame %lu",
                  static_cast<unsigned long>(_displayed), static_cast<unsigned long>(now - _stats_tick),
                  static_cast<unsigned long>(_shown[0] ? _shown[0]->index : 0));
         _stats_tick = now; _displayed = 0;
@@ -744,9 +979,18 @@ void CarDisplay::tick()
         lv_label_set_text_fmt(_status, "QMI8658 unavailable (%s)\nTouch / Home still available", esp_err_to_name(motion_error));
         lv_obj_remove_flag(_status, LV_OBJ_FLAG_HIDDEN);
     }
-    if (_tilt.load() && _count.load()) {
+    if (_tilt.load() && _benchmark.load() >= 8 && _count.load()) {
         const uint32_t index = _tilt_request.load();
-        if (index != _selected) { _selected = index; requestFrame(index); }
+        // Real Motion already submitted demand from its sampling task. The GUI
+        // mirrors selection only; USB Motion diagnostics still originate here.
+        if (index != _selected) {
+            _selected = index;
+            if (_benchmark.load() >= 8) {
+                car_motion_trace_record(CAR_TRACE_TARGET, index, _epoch.load(),
+                    static_cast<uint32_t>(_motion_rate_milli.load()));
+                requestFrame(index);
+            }
+        }
     }
 }
 void CarDisplay::homeCallback(lv_event_t *event)
@@ -857,7 +1101,7 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_style_bg_color(choices, lv_color_hex(SETTINGS_MUTED), 0);
     lv_obj_set_style_bg_opa(choices, LV_OPA_COVER, 0);
     lv_obj_remove_flag(choices, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
-    const char *names[] = {LV_SYMBOL_REFRESH " Motion", "Touch", LV_SYMBOL_HOME " Home"};
+    const char *names[] = {LV_SYMBOL_REFRESH " Auto", "Touch", LV_SYMBOL_HOME " Home"};
     const int button_width = (card_width - 8) / 3;
     for (int i = 0; i < 3; ++i) {
         lv_obj_t *button = lv_button_create(choices);
@@ -932,9 +1176,19 @@ void CarDisplay::modeCallback(lv_event_t *event)
     app->selectMotion(lv_event_get_target(event) == app->_motion_button);
     app->showControls(false);
 }
+bool CarDisplay::beginTouchTrace()
+{
+    if (!_root || !_count.load() || _stop.load() || _paused.load() ||
+        _controls_visible.load() || _tilt.load() || _benchmark.load()) return false;
+    _touch_trace.store(true);
+    car_touch_trace_begin(_epoch.load());
+    return true;
+}
 void CarDisplay::selectMotion(bool motion)
 {
     if (motion) _inertia.cancel();
+    bool changed = false;
+    portENTER_CRITICAL(&_request_lock);
     if (_tilt.load() != motion) {
         _motion_rate_milli.store(0);
         _epoch.fetch_add(1);
@@ -942,10 +1196,40 @@ void CarDisplay::selectMotion(bool motion)
         _tilt_request.store(_selected);
         _tilt_session.fetch_add(1);
         _tilt.store(motion);
-        requestFrame(_selected);
-        ESP_LOGI(TAG, "Mode changed: %s", motion ? "Motion" : "Touch");
+        queueFrameLocked(_selected);
+        changed = true;
     }
+    portEXIT_CRITICAL(&_request_lock);
+    if (changed) {
+        _touch_trace.store(false);
+        _auto_running = motion;
+        resetAutoInput();
+        requestFrame(_selected);
+        if (motion) car_motion_trace_begin(_epoch.load());
+        else car_motion_trace_stop();
+        if (_signal) xSemaphoreGive(_signal);
+        ESP_LOGI(TAG, "Mode changed: %s", motion ? "Auto" : "Touch");
+    }
+    else if (motion && !_auto_running) setAutoDirection(_auto_direction);
     updateModeControls();
+}
+void CarDisplay::setAutoDirection(int direction)
+{
+    if (!_tilt.load() || !direction) return;
+    const bool restart = _auto_direction != direction || !_auto_running;
+    if (restart) {
+        portENTER_CRITICAL(&_request_lock);
+        _epoch.fetch_add(1);
+        _selected = _motion_presented_view.load();
+        _tilt_request.store(_selected);
+        _motion_rate_milli.store(0);
+        queueFrameLocked(_selected);
+        portEXIT_CRITICAL(&_request_lock);
+        if (_signal) xSemaphoreGive(_signal);
+        _auto_control.reset(lv_tick_get());
+    }
+    _auto_direction = direction; _auto_running = true;
+    if (restart) { resetAutoInput(); requestFrame(_selected); }
 }
 void CarDisplay::touchCallback(lv_event_t *event)
 {
@@ -958,8 +1242,20 @@ void CarDisplay::touchCallback(lv_event_t *event)
             !app->_controls_visible.load() && !app->_tilt.load())
             app->_inertia.release(lv_tick_get());
         else app->_inertia.cancel();
-        if (code == LV_EVENT_RELEASED && app->_dragging && !app->_gesture_moved)
-            app->showControls(!app->_controls_visible.load());
+        if (code == LV_EVENT_RELEASED && app->_dragging && !app->_gesture_moved) {
+            if (app->_tilt.load()) {
+                if (app->_auto_running) {
+                    app->_auto_running = false;
+                    app->_auto_control.reset(lv_tick_get());
+                    app->_motion_rate_milli.store(0);
+                    app->_selected = app->_motion_presented_view.load();
+                    app->_tilt_request.store(app->_selected);
+                    app->_epoch.fetch_add(1);
+                    app->requestFrame(app->_selected);
+                } else if (app->_auto_direction) app->setAutoDirection(app->_auto_direction);
+                app->showControls(true);
+            } else app->showControls(!app->_controls_visible.load());
+        }
         app->_dragging = false;
         return;
     }
@@ -982,9 +1278,17 @@ void CarDisplay::touchCallback(lv_event_t *event)
         app->showControls(false);
         // A tap reveals controls without leaving Tilt. Only an actual drag
         // switches modes; invalidate once so continuous movement cannot starve frames.
-        app->selectMotion(false);
+        if (!app->_tilt.load()) app->selectMotion(false);
     }
     if (!app->_count.load()) return;
+    if (app->_tilt.load()) {
+        const int32_t delta = point.x - app->_last_x;
+        if (std::abs(delta) >= 3 || (app->_auto_direction == 0 && point.x != app->_press_x)) {
+            app->setAutoDirection((app->_auto_direction == 0 ? point.x - app->_press_x : delta) < 0 ? -1 : 1);
+            app->_last_x = point.x;
+        }
+        return;
+    }
     app->_inertia.sample(point.x - app->_last_x, lv_tick_get());
     app->_drag_pixels += point.x - app->_last_x;
     app->_last_x = point.x;

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include "ClockAnimationConfig.hpp"
 
 #include "lvgl.h"
 #include "systems/phone/esp_brookesia_phone_app.hpp"
@@ -36,7 +37,7 @@ protected:
 
 private:
     static constexpr size_t LINE_COUNT = 19;
-    static constexpr size_t SLIDESHOW_FRAME_COUNT = 8;
+    static constexpr size_t SLIDESHOW_FRAME_COUNT = clock_animation::FRAME_COUNT;
     static Clock *_instance;
     static void updateTimerCallback(lv_timer_t *timer);
     static void slideshowTimerCallback(lv_timer_t *timer);

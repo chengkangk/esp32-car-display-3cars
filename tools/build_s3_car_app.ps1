@@ -18,6 +18,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $carPython "$PSScriptRoot\patch_s3_desktop.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $carPython "$PSScriptRoot\patch_s3_status_bar.py"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $carPython "$PSScriptRoot\patch_s3_time_settings.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $carPython "$PSScriptRoot\patch_s3_clock.py"

@@ -1,0 +1,16 @@
+Candidate image verification
+Date: 2026-10-29
+Workspace: E:\project\esp32-car-display
+
+Read-only command: PowerShell Test-Path, Get-Item Length, Get-FileHash -Algorithm SHA256 on the four specified artifact paths. Successful inventory command exit code: 0.
+
+Rollback candidate exists: artifacts/s3-auto-fixed-cadence-2026-10-28/flash-03-revert/s3_car_app.bin
+Bytes: 3,893,248
+SHA256: C64D686433CC3FD5541E66C4A931958804D7A8017F8F7D3EACBAFBDDF1F848C1
+
+Alternate local-03-revert/s3_car_app.bin does not exist.
+
+Forward-buffer candidate matches requested SHA/size: 4,534,368 bytes, 1A898AD07ACC8C11DACA561CD2B9578756F63D0BA624A7CCC6EC062C05D151DC.
+Input-reuse candidate matches requested SHA/size: 4,539,904 bytes, 76BFF1F0AF7EDECA02A4F91D53192FF5837F1FE4291C77B63C8D1157A11E62B5.
+
+No device, build, test, source, configuration, document, or Git operation was performed.

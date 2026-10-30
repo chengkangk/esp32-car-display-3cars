@@ -1,0 +1,11 @@
+﻿auto_ready: PASS
+auto_profile: PASS
+pack_crc: PASS
+auto_pipeline: PASS
+touch_pipeline: PASS
+auto_schedule: PASS
+auto_publish: PASS
+touch_read: syntax PASS
+touch_inertia: syntax PASS
+dirty_plan: syntax PASS
+perf_algorithms: syntax PASS

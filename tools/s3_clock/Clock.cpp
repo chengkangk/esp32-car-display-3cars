@@ -22,14 +22,7 @@
 #define ESP_UTILS_LOG_TAG "BS:Clock"
 
 extern "C" {
-extern const uint8_t _binary_clock_frame_00_rgb565_start[];
-extern const uint8_t _binary_clock_frame_01_rgb565_start[];
-extern const uint8_t _binary_clock_frame_02_rgb565_start[];
-extern const uint8_t _binary_clock_frame_03_rgb565_start[];
-extern const uint8_t _binary_clock_frame_04_rgb565_start[];
-extern const uint8_t _binary_clock_frame_05_rgb565_start[];
-extern const uint8_t _binary_clock_frame_06_rgb565_start[];
-extern const uint8_t _binary_clock_frame_07_rgb565_start[];
+#include "ClockFrameDeclarations.inc"
 }
 
 extern const lv_image_dsc_t clock_launcher_icon;
@@ -40,7 +33,7 @@ namespace {
 
 constexpr char APP_NAME[] = "Clock";
 constexpr uint32_t UPDATE_PERIOD_MS = 1000;
-constexpr uint32_t SLIDESHOW_PERIOD_MS = 100;
+constexpr uint32_t SLIDESHOW_PERIOD_MS = clock_animation::PERIOD_MS;
 constexpr uint16_t SLIDESHOW_WIDTH = 312;
 constexpr uint16_t SLIDESHOW_HEIGHT = 128;
 constexpr uint32_t COLOR_BACKGROUND = 0x000000;
@@ -51,14 +44,7 @@ constexpr uint32_t COLOR_ERROR = 0xFF9C54;
 constexpr time_t MINIMUM_VALID_EPOCH = 1577836800; // 2020-01-01 UTC
 constexpr const char *WEEKDAYS[] = {"SUN", "MON", "TUES", "WED", "THUR", "FRI", "SAT"};
 const uint8_t *const SLIDESHOW_IMAGE_DATA[] = {
-    _binary_clock_frame_00_rgb565_start,
-    _binary_clock_frame_01_rgb565_start,
-    _binary_clock_frame_02_rgb565_start,
-    _binary_clock_frame_03_rgb565_start,
-    _binary_clock_frame_04_rgb565_start,
-    _binary_clock_frame_05_rgb565_start,
-    _binary_clock_frame_06_rgb565_start,
-    _binary_clock_frame_07_rgb565_start,
+#include "ClockFrameSequence.inc"
 };
 constexpr uint32_t SLIDESHOW_DATA_SIZE = SLIDESHOW_WIDTH * SLIDESHOW_HEIGHT * sizeof(uint16_t);
 

@@ -14,7 +14,7 @@ public:
     constexpr double speed(float relative) const {
         const double angle = relative > 2.0f ? relative - 2.0f :
                              relative < -2.0f ? relative + 2.0f : 0.0;
-        // Two thirds of the original gain and saturation, without decode pacing.
+        // Restore the established two-thirds speed without decode pacing.
         const double rate = angle * _count / 270.0;
         const double limit = _count / 9.0;
         return rate > limit ? limit : rate < -limit ? -limit : rate;

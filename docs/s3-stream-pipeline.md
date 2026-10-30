@@ -1,5 +1,7 @@
 # S3 读卡流水、精确局部刷新与编码比较（2026-10-12）
 
+2026-10-26 Touch 候选更新：针对“Motion 更流畅而 Touch 变卡”，新增 Touch 最新目标跟随、有效已读槽复用、过时排队读取淘汰与显示前检查，并在正常 Touch 使用分带局部刷新。实现和本轮验证边界见 [Touch 追帧优化](s3-touch-follow-2026-10-26.md)。下文为历史实现与测量，不能代替本次候选的实机结果。
+
 用户要求按此前建议全部优化。本轮保留 IDF 5.5.5 / Brookesia / LVGL、720 帧、Motion 原速度 2/3、Touch 方向及惯性、开机进入汽车、Home/PWR/设置和最新圆角左对齐桌面。QSPI 仍为 40 MHz，SDMMC 40 MHz / 1 位。
 
 ## 实现与安全边界
@@ -35,6 +37,10 @@
 `CARPK02` v2：保留64字节头和16字节帧表；头 reserved 前4字节绑定原 JPEG 包的 header CRC；帧上限128 KiB、包上限64 MiB，仍做头/表/帧 CRC、尺寸/偏移/索引/容量校验。`frames.qoipack` 与原 `frames.carpack` 并存，不覆盖原包。更换原素材后身份不匹配会使用 JPEG。
 
 `CARUSB QOIPREP` / `tools/prepare_s3_qoi.py` 只在诊断 worker 转换：逐帧按板端 JPEG 得到 RGB565，编码为标准 QOI，重新解码并逐像素比较；写 `.part`，关闭同步后完整读回全部帧 CRC和负载CRC，再改名提交。中断不启用 .part；旧伴随包保留为 `.previous`。只有匹配原包的完整伴随包才优先使用；正常播放伴随包帧读/解码失败则本次会话退回原 JPEG。准备过程触摸、暂停/退出、菜单或息屏取消。
+
+QOI 伴随包的总容量上限为 96 MiB；JPEG 帧包仍为 64 MiB。播放器按帧流式读取，单帧 QOI 输入上限为 256 KiB，JPEG 帧仍为 128 KiB。
+
+2026-10-26：2026-10-25 路特斯素材已在更换 SD 卡后生成并安装 81,729,068 字节 QOI，最终固件 720 帧像素/刷新覆盖验证与 Motion 测量完成；见 [本次安装与故障记录](s3-material-2026-10-25.md)。失败诊断现在保留 `.part` 并记录阶段、帧号和 errno。
 
 USB BENCH 1/2/3/4 仍为 RAM/JPEG正向/JPEG反向/温缓存；6/7 独立测 QOI 正向/反向，保留禁用5。JPEG诊断明确打开原包，避免把 QOI 吞吐误标成 JPEG。PERF 历史 `jpeg_ms` 键仍作为通用解码耗时，新增 `decoder=JPEG/QOI565` 明示实际格式。
 
