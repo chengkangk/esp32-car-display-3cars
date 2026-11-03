@@ -45,15 +45,45 @@ const char *benchmarkName(unsigned mode) {
 }
 }
 
-CarDisplay *CarDisplay::requestInstance()
+CarDisplay *CarDisplay::requestInstance(size_t index)
 {
-    static CarDisplay *instance = new (std::nothrow) CarDisplay();
-    return instance;
+    static CarDisplay *instances[car_apps::COUNT] = {};
+    if (index >= car_apps::COUNT) return nullptr;
+    if (!instances[index]) instances[index] = new (std::nothrow) CarDisplay(index);
+    return instances[index];
 }
-CarDisplay::CarDisplay() : App(
-    systems::base::App::Config::SIMPLE_CONSTRUCTOR("Car Display", &car_launcher_icon, true),
+bool CarDisplay::anyMaterialInUse()
+{
+    for (size_t i = 0; i < car_apps::COUNT; ++i) {
+        auto *app = requestInstance(i);
+        if (app && app->materialInUse()) return true;
+    }
+    return false;
+}
+bool CarDisplay::requestHomeForAll()
+{
+    bool ok = true;
+    for (size_t i = 0; i < car_apps::COUNT; ++i) {
+        auto *app = requestInstance(i);
+        if (!app || !app->getSystem()) return false;
+        if (app->getSystem()->getManager().getRunningAppById(app->getId()))
+            ok = app->notifyCoreClosed() && ok;
+    }
+    return ok;
+}
+bool CarDisplay::allClosed()
+{
+    for (size_t i = 0; i < car_apps::COUNT; ++i) {
+        auto *app = requestInstance(i);
+        if (!app || !app->getSystem() || app->materialInUse() ||
+            app->getSystem()->getManager().getRunningAppById(app->getId())) return false;
+    }
+    return true;
+}
+CarDisplay::CarDisplay(size_t index) : App(
+    systems::base::App::Config::SIMPLE_CONSTRUCTOR(car_apps::NAMES[index], &car_launcher_icon, true),
     [] { auto config = App::Config::SIMPLE_CONSTRUCTOR(nullptr, false, false);
-         config.flags.enable_navigation_gesture = false; return config; }()) {}
+         config.flags.enable_navigation_gesture = false; return config; }()), _material_index(index) {}
 
 bool CarDisplay::init()
 {
@@ -441,7 +471,7 @@ void CarDisplay::motionLoop()
 }
 void CarDisplay::workerLoop()
 {
-    CarPack pack;
+    CarPack pack(car_apps::DIRECTORIES[_material_index]);
     esp_err_t result = pack.openPreferred(_stop);
     _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());
     uint8_t *input = nullptr;
@@ -487,9 +517,9 @@ void CarDisplay::workerLoop()
                 return app->_stop.load() || app->_paused.load() || app->_codec_cancel.load() ||
                     screen_power_is_off() || screen_power_menu_is_open() || app->_controls_visible.load();
             };
-            if(_codec_verify.load()) car_qoi_verify(cancel,this);
-            else if(_codec_prepare.load()) car_qoi_prepare(cancel,this);
-            else car_codec_bench(cancel,this);
+            if(_codec_verify.load()) car_qoi_verify(cancel,this,car_apps::DIRECTORIES[_material_index]);
+            else if(_codec_prepare.load()) car_qoi_prepare(cancel,this,car_apps::DIRECTORIES[_material_index]);
+            else car_codec_bench(cancel,this,car_apps::DIRECTORIES[_material_index]);
             _codec_running.store(false);
             if(pack.openPreferred(_stop)!=ESP_OK) break;
             _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());

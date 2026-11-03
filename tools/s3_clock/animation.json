@@ -1,5 +1,5 @@
 {
-  "source": "tools/s3_clock/imported/default8",
+  "source": "assets/source/mr2-2026-11-02/clock",
   "frame_count": 8,
   "period_ms": 100
 }

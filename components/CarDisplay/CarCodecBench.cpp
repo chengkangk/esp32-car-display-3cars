@@ -1,4 +1,5 @@
 #include "CarCodecBench.hpp"
+#include <string>
 #include "CarPack.hpp"
 #include "CarQoi565.hpp"
 #include "CarDirtyRegion.hpp"
@@ -104,10 +105,11 @@ bool read_sample(const char *path, uint8_t *data, size_t length, uint8_t *stagin
     return fclose(f)==0 && ok;
 }
 }
-void car_codec_bench(bool (*cancel)(void *), void *context) {
-    const char *qpath="/sdcard/cars/codec-diagnostic.qoi", *rpath="/sdcard/cars/codec-diagnostic.rgb565";
+void car_codec_bench(bool (*cancel)(void *), void *context, const char *directory) {
+    const std::string qp = std::string(directory) + "/codec-diagnostic.qoi", rp = std::string(directory) + "/codec-diagnostic.rgb565";
+    const char *qpath = qp.c_str(), *rpath = rp.c_str();
     constexpr size_t pixels=448*368, raw_bytes=pixels*2;
-    std::atomic<bool> stop{false}; CarPack pack;
+    std::atomic<bool> stop{false}; CarPack pack(directory);
     jpeg_dec_handle_t full=nullptr,blocks=nullptr;
     jpeg_dec_config_t cfg=DEFAULT_JPEG_DEC_CONFIG();cfg.output_type=JPEG_PIXEL_FORMAT_RGB565_LE;
     uint8_t *input=(uint8_t*)heap_caps_malloc(131072,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
@@ -161,14 +163,15 @@ void car_codec_bench(bool (*cancel)(void *), void *context) {
     remove(qpath);remove(rpath);
 }
 
-bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
+bool car_qoi_prepare(bool (*cancel)(void *), void *context, const char *directory) {
     struct Header {
         char magic[8];uint32_t version,count,width,height,total,table_crc,payload_crc,header_crc;uint8_t reserved[24];
     };
     struct Entry { uint32_t offset,size,crc,index; };
     static_assert(sizeof(Header)==64 && sizeof(Entry)==16);
-    const char *part="/sdcard/cars/frames.qoi.part", *final="/sdcard/cars/frames.qoipack", *previous="/sdcard/cars/frames.qoi.previous";
-    std::atomic<bool> stop{false};CarPack source;
+    const std::string pp = std::string(directory) + "/frames.qoi.part", fp = std::string(directory) + "/frames.qoipack", bp = std::string(directory) + "/frames.qoi.previous";
+    const char *part = pp.c_str(), *final = fp.c_str(), *previous = bp.c_str();
+    std::atomic<bool> stop{false};CarPack source(directory);
     const esp_err_t source_result = source.open(stop);
     bool ok=source_result==ESP_OK && !source.qoi() && source.width()==448 && source.height()==368;
     if (!ok) ESP_LOGE("car_codec", "QOIPREP stage=source_open result=%s errno=%d", esp_err_to_name(source_result), errno);
@@ -271,8 +274,8 @@ bool car_qoi_prepare(bool (*cancel)(void *), void *context) {
     return ok;
 }
 
-bool car_qoi_verify(bool (*cancel)(void *), void *context) {
-    std::atomic<bool> stop{false}; CarPack jpeg, qoi;
+bool car_qoi_verify(bool (*cancel)(void *), void *context, const char *directory) {
+    std::atomic<bool> stop{false}; CarPack jpeg(directory), qoi(directory);
     constexpr size_t raw_bytes = 448 * 368 * 2;
     auto *input = (uint8_t *)heap_caps_malloc(CarPack::QOI_MAX_FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     auto *expected = (uint16_t *)heap_caps_aligned_alloc(16, raw_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

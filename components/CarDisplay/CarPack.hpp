@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <vector>
+#include <string>
 #include "esp_err.h"
 #include "storage_service.h"
 
@@ -15,10 +16,11 @@ public:
     // bounded frames and keep enough pack room for 720 high-detail views.
     static constexpr uint32_t QOI_MAX_PACK_BYTES = 96u * 1024u * 1024u;
     static constexpr uint32_t QOI_MAX_FRAME_BYTES = 256u * 1024u;
+    explicit CarPack(const char *directory = "/sdcard/cars") : _directory(directory) {}
     ~CarPack() { close(); }
     static std::atomic<bool> installing;
     esp_err_t open(const std::atomic<bool> &cancel,
-                   const char *path = "/sdcard/cars/frames.carpack", bool verify_payload = false);
+                   const char *path = nullptr, bool verify_payload = false);
     esp_err_t readFrame(uint32_t index, uint8_t *buffer, size_t capacity, size_t &length);
     esp_err_t openPreferred(const std::atomic<bool> &cancel);
     bool qoi() const { return _qoi; }
@@ -30,6 +32,7 @@ public:
     uint32_t height() const { return _height; }
     uint32_t frameBytes(uint32_t index) const { return index < _entries.size() ? _entries[index].size : 0; }
 private:
+    std::string _directory;
     struct Entry { uint32_t offset, size, crc, index; };
     esp_err_t read(uint32_t offset, void *buffer, size_t length);
     FILE *_file = nullptr;

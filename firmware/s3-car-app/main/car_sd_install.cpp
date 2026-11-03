@@ -5,6 +5,7 @@
 #include "bsp/esp-bsp.h"
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "driver/usb_serial_jtag.h"
@@ -17,6 +18,8 @@
 namespace {
 constexpr size_t CHUNK = 8192, LINE = 11200;
 constexpr uint32_t LIMIT = 64 * 1024 * 1024;
+size_t selected = 0;
+std::string part_path, final_path, previous_path;
 const char *PART = "/sdcard/cars/frames.part";
 const char *FINAL = "/sdcard/cars/frames.carpack";
 const char *PREVIOUS = "/sdcard/cars/frames.previous";
@@ -48,29 +51,57 @@ void handle(char *line, uint8_t *bytes)
     char *context = nullptr;
     char *command = strtok_r(line + 7, " ", &context);
     if (!command) return;
+    if (!strcmp(command, "SELECT")) {
+        unsigned slot = 0; char extra = 0;
+        if (output || !context || sscanf(context, "%u %c", &slot, &extra) != 1 ||
+            slot < 1 || slot > car_apps::COUNT) { reply("ERROR", "SELECT"); return; }
+        selected = slot - 1;
+        const std::string directory = car_apps::DIRECTORIES[selected];
+        part_path = directory + "/frames.part";
+        final_path = directory + "/frames.carpack";
+        previous_path = directory + "/frames.previous";
+        PART = part_path.c_str(); FINAL = final_path.c_str(); PREVIOUS = previous_path.c_str();
+        reply("OK", "SELECT", slot); return;
+    }
     if (!strcmp(command, "PING")) { reply("OK", "PING", 1); return; }
+    if (!strcmp(command, "HOME")) {
+        if (output || !bsp_display_lock(1000)) { reply("ERROR", "HOME"); return; }
+        const bool requested = esp_brookesia::apps::CarDisplay::requestHomeForAll();
+        bsp_display_unlock();
+        if (!requested) { reply("ERROR", "HOME"); return; }
+        const TickType_t started = xTaskGetTickCount();
+        while (xTaskGetTickCount() - started < pdMS_TO_TICKS(10000)) {
+            if (bsp_display_lock(1000)) {
+                const bool closed = esp_brookesia::apps::CarDisplay::allClosed();
+                bsp_display_unlock();
+                if (closed) { reply("OK", "HOME"); return; }
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        reply("ERROR", "HOME_TIMEOUT"); return;
+    }
     if (!strcmp(command, "TRACE")) {
         if (output) { reply("ERROR", "TRACE"); return; }
-        esp_brookesia::apps::CarDisplay::requestInstance()->endTouchTrace();
+        esp_brookesia::apps::CarDisplay::requestInstance(selected)->endTouchTrace();
         car_motion_trace_dump(); reply("OK", "TRACE"); return;
     }
     if (!strcmp(command, "TOUCHTRACE")) {
         if (output || !bsp_display_lock(1000)) { reply("ERROR", "TOUCHTRACE"); return; }
-        const bool ok = esp_brookesia::apps::CarDisplay::requestInstance()->beginTouchTrace();
+        const bool ok = esp_brookesia::apps::CarDisplay::requestInstance(selected)->beginTouchTrace();
         bsp_display_unlock(); reply(ok ? "OK" : "ERROR", "TOUCHTRACE"); return;
     }
     if (!strcmp(command, "CODEC") || !strcmp(command,"QOIPREP") || !strcmp(command,"QOICHECK")) {
         if (output || !bsp_display_lock(1000)) { reply("ERROR", "CODEC"); return; }
         bool prepare=!strcmp(command,"QOIPREP");
         bool verify=!strcmp(command,"QOICHECK");
-        bool ok=esp_brookesia::apps::CarDisplay::requestInstance()->codecBenchmark(prepare,verify);
+        bool ok=esp_brookesia::apps::CarDisplay::requestInstance(selected)->codecBenchmark(prepare,verify);
         bsp_display_unlock(); reply(ok?"OK":"ERROR",verify?"QOICHECK":prepare?"QOIPREP":"CODEC"); return;
     }
     if (!strcmp(command, "BENCH")) {
         unsigned mode = 0;
         if (output || sscanf(context, "%u", &mode) != 1 || mode > 9 || mode==5) { reply("ERROR", "BENCH"); return; }
         if (!bsp_display_lock(1000)) { reply("ERROR", "GUI_BUSY"); return; }
-        const bool ok = esp_brookesia::apps::CarDisplay::requestInstance()->benchmark(mode);
+        const bool ok = esp_brookesia::apps::CarDisplay::requestInstance(selected)->benchmark(mode);
         bsp_display_unlock();
         reply(ok ? "OK" : "ERROR", "BENCH", mode); return;
     }
@@ -82,7 +113,7 @@ void handle(char *line, uint8_t *bytes)
         }
         bool idle = false;
         if (!CarPack::installing.compare_exchange_strong(idle, true)) { reply("ERROR", "BUSY"); return; }
-        if (esp_brookesia::apps::CarDisplay::requestInstance()->materialInUse()) {
+        if (esp_brookesia::apps::CarDisplay::anyMaterialInUse()) {
             CarPack::installing.store(false); reply("ERROR", "CLOSE_CAR_APP"); return;
         }
         esp_err_t result = storage_service_acquire(&lease);
@@ -92,6 +123,10 @@ void handle(char *line, uint8_t *bytes)
             abort_upload(); reply("ERROR", "SD_SPACE", result); return;
         }
         if (mkdir("/sdcard/cars", 0775) != 0 && !exists("/sdcard/cars")) {
+            abort_upload(); reply("ERROR", "DIRECTORY"); return;
+        }
+        const char *directory = car_apps::DIRECTORIES[selected];
+        if (mkdir(directory, 0775) != 0 && !exists(directory)) {
             abort_upload(); reply("ERROR", "DIRECTORY"); return;
         }
         // Recover the previous pack after an interrupted commit, before any

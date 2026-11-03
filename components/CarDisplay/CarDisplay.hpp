@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include "CarAppsConfig.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
@@ -13,7 +14,11 @@
 namespace esp_brookesia::apps {
 class CarDisplay final : public systems::phone::App {
 public:
-    static CarDisplay *requestInstance();
+    static CarDisplay *requestInstance(size_t index = 0);
+    static bool anyMaterialInUse();
+    // Caller holds the display lock; close through the normal app lifecycle.
+    static bool requestHomeForAll();
+    static bool allClosed();
     bool materialInUse() const { return !_stopped.load(); }
     bool beginTouchTrace(); // Caller holds the LVGL lock.
     void endTouchTrace() { _touch_trace.store(false); }
@@ -24,7 +29,7 @@ public:
         _codec_requested.store(true); xSemaphoreGive(_signal); return true;
     }
 protected:
-    CarDisplay();
+    CarDisplay(size_t index);
     bool init() override;
     bool deinit() override;
     bool run() override;
@@ -33,6 +38,7 @@ protected:
     bool pause() override;
     bool resume() override;
 private:
+    size_t _material_index;
     struct Frame {
         lv_image_dsc_t image = {};
         uint8_t *pixels = nullptr;

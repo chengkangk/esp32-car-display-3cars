@@ -10,6 +10,8 @@ if (!(Test-Path "$carProjectRoot\firmware\s3-car-app\managed_components\waveshar
     & $carPython "$env:IDF_PATH\tools\idf.py" -C "$carProjectRoot\firmware\s3-car-app" -B "$carProjectRoot\build-s3-app" reconfigure
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
+& $carPython "$PSScriptRoot\configure_s3_car_apps.py"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $carPython "$PSScriptRoot\patch_s3_bsp.py"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $carPython "$PSScriptRoot\patch_s3_performance.py"

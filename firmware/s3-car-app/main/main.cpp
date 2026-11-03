@@ -246,12 +246,12 @@ extern "C" void app_main(void)
         for (int area = 0; area < bar.area.num; ++area) {
             bar.area.data[area].layout_column_start_offset = 32;
         }
-        // One page, two fixed columns; Settings stays below Car Display.
+        // Two columns; reserve enough pages for all configured car apps, Clock and Settings.
         desktop_style.display.flags.enable_app_launcher_flex_size = 0;
         desktop_style.display.app_launcher.data.main.y_start = 76;
         desktop_style.display.app_launcher.data.main.size = gui::StyleSize::RECT_W_PERCENT(
             100, lv_display_get_vertical_resolution(display) - 76);
-        desktop_style.display.app_launcher.data.table.default_num = 1;
+        desktop_style.display.app_launcher.data.table.default_num = (car_apps::COUNT + 2 + 3) / 4;
         desktop_style.display.app_launcher.data.table.size = gui::StyleSize::RECT_W_PERCENT(
             100, lv_display_get_vertical_resolution(display) - 76 - 28);
         auto &desktop_icon = desktop_style.display.app_launcher.data.icon;
@@ -263,7 +263,9 @@ extern "C" void app_main(void)
         ESP_UTILS_CHECK_FALSE_EXIT(phone->addStylesheet(desktop_style), "Add desktop stylesheet failed");
         ESP_UTILS_CHECK_FALSE_EXIT(phone->begin(), "Begin phone failed");
         ESP_UTILS_LOGI("Desktop status bar: height=44, side inset=32, icon size=26");
-        ESP_UTILS_LOGI("Desktop single page: left aligned 2+1 icons, image=110 text=18, no indicator, bottom inset=28");
+        ESP_UTILS_LOGI("Desktop: %u car apps, %u pages, image=110 text=18, bottom inset=28",
+                       static_cast<unsigned>(car_apps::COUNT),
+                       static_cast<unsigned>(desktop_style.display.app_launcher.data.table.default_num));
         const auto &launcher = phone->getStylesheet()->display.app_launcher.data;
         ESP_UTILS_LOGI("Desktop grid: y=%d height=%d, table=%dx%d, icon=%dx%d, columns=%d rows=%d",
                        launcher.main.y_start, launcher.main.size.height,
@@ -272,10 +274,12 @@ extern "C" void app_main(void)
                        launcher.table.size.width / launcher.icon.main.size.width,
                        launcher.table.size.height / launcher.icon.main.size.height);
 
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::CarDisplay::requestInstance(), "Car Display"),
-            "Install Car Display failed"
-        );
+        for (size_t i = 0; i < car_apps::COUNT; ++i) {
+            ESP_UTILS_CHECK_FALSE_EXIT(
+                install_app(phone, apps::CarDisplay::requestInstance(i), car_apps::NAMES[i]),
+                "Install Car Display failed"
+            );
+        }
 
         ESP_UTILS_CHECK_FALSE_EXIT(
             install_app(phone, apps::Clock::requestInstance(), "Clock"), "Install Clock failed"

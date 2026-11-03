@@ -56,8 +56,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default="COM4")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--slot", type=int, help="1-based Car Display app index (requires multi-app firmware)")
+    parser.add_argument("--prepared", type=Path, help="Prepared material directory instead of active-material.json")
     args = parser.parse_args()
+    if args.slot is not None and not 1 <= args.slot <= 8:
+        parser.error("slot must be 1..8")
     material = load_material()
+    if args.prepared:
+        material["output"] = args.prepared
     pack = material["output"] / "frames.carpack"
     data = pack.read_bytes()
     manifest = json.loads((material["output"] / "manifest.json").read_text())
@@ -70,6 +76,9 @@ def main():
         started = time.monotonic()
         try:
             client.command("CARUSB PING", "PING")
+            client.command("CARUSB HOME", "HOME", timeout=15)
+            if args.slot is not None:
+                client.command(f"CARUSB SELECT {args.slot}", "SELECT", args.slot)
             client.command(f"CARUSB BEGIN {len(data)} {zlib.crc32(data):08x}", "BEGIN", 0, timeout=20)
             last_report = 0
             for offset in range(0, len(data), 8192):
@@ -83,8 +92,8 @@ def main():
                     last_report = elapsed
             print("传输完成，开发板正在读取 SD 临时文件并校验；请保留 USB 连接", flush=True)
             client.command("CARUSB END", "END", len(data), timeout=180)
-            result = {"port": args.port, "material_id": material["id"],
-                      "sd_path": "/cars/frames.carpack", "bytes": len(data),
+            result = {"port": args.port, "material_id": manifest["material_id"],
+                      "sd_path": "/cars/frames.carpack" if args.slot in (None, 1) else f"/cars/{args.slot}/frames.carpack", "bytes": len(data),
                       "frame_count": manifest["frame_count"], "sha256": sha,
                       "crc32": f"{zlib.crc32(data):08x}",
                       "device_readback_crc_verified": True,

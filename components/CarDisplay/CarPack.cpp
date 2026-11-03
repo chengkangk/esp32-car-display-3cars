@@ -83,14 +83,16 @@ esp_err_t CarPack::read(uint32_t offset, void *buffer, size_t length)
 esp_err_t CarPack::open(const std::atomic<bool> &cancel, const char *path, bool verify_payload)
 {
     close();
+    const std::string default_path = _directory + "/frames.carpack";
+    if (!path) path = default_path.c_str();
     if (!verify_payload && installing.load()) return ESP_ERR_INVALID_STATE;
     esp_err_t result = storage_service_acquire(&_lease);
     if (result != ESP_OK) return result;
     _file = fopen(path, "rb");
-    if (!_file && !verify_payload && !strcmp(path, "/sdcard/cars/frames.carpack")) {
+    if (!_file && !verify_payload && !strcmp(path, default_path.c_str())) {
         // Recover the previous validated pack if power failed between the two
         // FAT renames. Do not use an unverified .part file.
-        _file = fopen("/sdcard/cars/frames.previous", "rb");
+        _file = fopen((_directory + "/frames.previous").c_str(), "rb");
     }
     if (!_file) { close(); return ESP_ERR_NOT_FOUND; }
     // Only seek/tell/close use FILE; payload goes straight through VFS read so
@@ -200,8 +202,8 @@ esp_err_t CarPack::openPreferred(const std::atomic<bool> &cancel)
     esp_err_t result = open(cancel);
     if(result != ESP_OK || qoi()) return result;
     const uint32_t crc=sourceCrc(), n=count(), w=width(), h=height();
-    for(const char *path : {"/sdcard/cars/frames.qoipack", "/sdcard/cars/frames.qoi.previous"}) {
-        result=open(cancel,path);
+    for(const char *name : {"/frames.qoipack", "/frames.qoi.previous"}) {
+        result=open(cancel,(_directory + name).c_str());
         if(result==ESP_OK && qoi() && originCrc()==crc && count()==n && width()==w && height()==h) {
             ESP_LOGI("car_pack","Using RGB565-preserving QOI companion; original JPEG retained");
             return ESP_OK;
