@@ -1,4 +1,5 @@
 """Install the selected car pack to the board's SD card over local USB."""
+raise SystemExit("OBD repository: legacy SD installation is disabled until 1.75-B adaptation. See README.md.")
 import argparse
 import base64
 import hashlib

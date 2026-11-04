@@ -1,4 +1,5 @@
 """Flash the temporary car-app profile only to the backed-up S3 V2 device."""
+raise SystemExit("OBD repository: legacy 1.8 V2 flashing is disabled; 1.75-B is not adapted. See README.md.")
 import hashlib
 import argparse
 from contextlib import ExitStack

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "product_id": "car-display-obd",
+  "board": "ESP32-S3-Touch-AMOLED-1.75-B",
+  "repository_status": "development",
+  "firmware_status": "prototype-flashed-startup-verified",
+  "active_firmware_project": "firmware/obd-1.75b",
+  "board_source": "docs/obd-board-source.json",
+  "development_status": "docs/obd-development-2026-11-03.md",
+  "inherited_reference_project": "firmware/s3-car-app",
+  "requirements": "docs/OBD需求分析文档-20261103.md",
+  "source_baseline": {
+    "local_repository": "E:/project/esp32-car-display",
+    "branch": "codex/multiple-car-apps-2026-11-03",
+    "commit": "0babe97552103a3295fad2a29f7969b9496fe506",
+    "date": "2026-11-03",
+    "untracked_files_copied": ["docs/OBD需求分析文档-20261103.md"]
+  },
+  "local_reference_assets_copied": [
+    "assets/source/mr2-2026-11-02/clock/*",
+    "tools/s3_clock/clock_frame_*.rgb565"
+  ],
+  "device_identity": {
+    "board": "ESP32-S3-Touch-AMOLED-1.75-B",
+    "chip": "ESP32-S3",
+    "mac": "b8:1f:3f:d0:21:ec",
+    "flash_bytes": 16777216,
+    "last_observed_port": "COM15",
+    "identified_date": "2026-11-04"
+  },
+  "device_backup": "backups/obd-1.75b-2026-11-04-b81f3fd021ec/manifest.json",
+  "deployment_record": "docs/obd-first-flash-2026-11-04.md",
+  "last_deployment": {
+    "date": "2026-11-04",
+    "flash_record": "artifacts/obd-flash-2026-11-04/flash-render.json",
+    "startup_log": "artifacts/obd-flash-2026-11-04/startup-render.log",
+    "app_sha256": "b6e0f97f76a12695d13ae9f613b4d89ce824cca290491ff2688b03d090d707ab",
+    "car_frames": 720,
+    "dashboard_frames": 8,
+    "mounting": "usb-bottom",
+    "wifi_configured": false,
+    "visual_touch_acceptance": {
+      "orientation": "user-confirmed",
+      "basic_clicks": "user-confirmed",
+      "white_edges": "user-confirmed-gone",
+      "auto_smoothness": "user-confirmed-visibly-smoother"
+    }
+  },
+  "remote_repository": null
+}

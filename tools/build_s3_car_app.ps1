@@ -1,4 +1,5 @@
 param([string[]]$IdfArguments = @('build'))
+throw 'OBD repository: legacy 1.8 V2 build is disabled; 1.75-B is not adapted. See README.md.'
 $ErrorActionPreference = 'Stop'
 $carProjectRoot = Split-Path $PSScriptRoot -Parent
 $env:IDF_PATH = Join-Path $PSScriptRoot 'esp-idf-v5.5.5'

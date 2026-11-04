@@ -6,6 +6,8 @@ Diagnostic only: the final successful whole-flash CLI command is recorded in
 docs/s3-factory-backup.md and should be preferred for normal backups.
 """
 
+raise SystemExit("OBD repository: legacy device-specific 1.8 V2 backup is disabled. Identify and back up the 1.75-B independently.")
+
 import argparse
 import hashlib
 import json

@@ -1,4 +1,5 @@
 """Build and verify an optional QOI companion on-device; retain original JPEG."""
+raise SystemExit("OBD repository: legacy on-device QOI generation is disabled until 1.75-B adaptation. See README.md.")
 import argparse
 import time
 from pathlib import Path

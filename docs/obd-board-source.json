@@ -1,0 +1,13 @@
+{
+  "board": "ESP32-S3-Touch-AMOLED-1.75-B",
+  "official_repository": "https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75",
+  "reference_commit": "e4344e70c2fa78a13e8a06566507f1ba8af6672a",
+  "local_reference": "vendor/ESP32-S3-Touch-AMOLED-1.75",
+  "reference_example": "examples/esp-idf/02_lvgl_demo_v9",
+  "managed_bsp": "waveshare/esp32_s3_touch_amoled_1_75",
+  "bsp_version": "3.0.1",
+  "lvgl_version": "9.4.0",
+  "idf_version": "6.0.2",
+  "hardware_verified": false,
+  "notes": "Independent sparse clone, not linked to the base product. Development partition table is not a device partition map."
+}
