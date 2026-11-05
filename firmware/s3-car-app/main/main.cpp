@@ -6,7 +6,6 @@
  */
 
 #include <algorithm>
-#include <ctime>
 #include <new>
 
 #include "bsp/esp-bsp.h"
@@ -16,14 +15,10 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 
-#include "Clock.hpp"
 #include "CarDisplay.hpp"
 #include "ScreenPower.hpp"
 #include "car_sd_install.hpp"
-#include "Settings.hpp"
-#include "rtc_service.h"
 #include "storage_service.h"
-#include "system_status.hpp"
 
 #ifdef ESP_UTILS_LOG_TAG
 #undef ESP_UTILS_LOG_TAG
@@ -67,23 +62,6 @@ esp_err_t init_nvs()
         }
     }
     return result;
-}
-
-void update_status_bar_clock(lv_timer_t *timer)
-{
-    auto *phone = static_cast<Phone *>(lv_timer_get_user_data(timer));
-    if (phone == nullptr) {
-        return;
-    }
-
-    time_t now = 0;
-    struct tm time_info = {};
-    time(&now);
-    localtime_r(&now, &time_info);
-
-    if (auto *status_bar = phone->getDisplay().getStatusBar(); status_bar != nullptr) {
-        status_bar->setClock(time_info.tm_hour, time_info.tm_min);
-    }
 }
 
 bool install_app(Phone *phone, systems::base::App *app, const char *name)
@@ -202,34 +180,11 @@ extern "C" void app_main(void)
 
     ESP_UTILS_CHECK_ERROR_EXIT(init_nvs(), "Initialize NVS failed");
 
-    // Bring the Wi-Fi stack up here, while the internal heap is still one large
-    // unbroken block. esp_wifi_init() allocates its static RX pool as a single
-    // contiguous chunk of DMA-capable internal RAM; if the launcher and its
-    // applications have already fragmented that heap, the driver silently falls
-    // back to 2 RX buffers and Wi-Fi never starts (ESP_ERR_NO_MEM), which costs
-    // the status monitor and the Xiaozhi voice application.
-    const esp_err_t wifi_stack_result = brookesia::system_status::init_wifi_stack();
-    if (wifi_stack_result != ESP_OK) {
-        ESP_UTILS_LOGW(
-            "Early Wi-Fi stack initialization failed: %s", esp_err_to_name(wifi_stack_result)
-        );
-    }
-
-    const esp_err_t rtc_result = rtc_service_init();
-    if (rtc_result != ESP_OK) {
-        ESP_UTILS_LOGW("RTC synchronization skipped: %s", esp_err_to_name(rtc_result));
-    }
-
     ESP_UTILS_CHECK_ERROR_EXIT(storage_service_init(), "Initialize SD storage service failed");
-    const esp_err_t spiffs_result = bsp_spiffs_mount();
-    if (spiffs_result != ESP_OK && spiffs_result != ESP_ERR_INVALID_STATE) {
-        ESP_UTILS_LOGW("Internal storage unavailable: %s", esp_err_to_name(spiffs_result));
-    }
 
     // No media/AI apps: do not allocate idle codec/I2S or chat-history tasks.
     Phone *phone = new (std::nothrow) Phone();
     ESP_UTILS_CHECK_NULL_EXIT(phone, "Create phone failed");
-    StatusBar *status_bar = nullptr;
 
     {
         LvLockGuard gui_guard;
@@ -246,12 +201,12 @@ extern "C" void app_main(void)
         for (int area = 0; area < bar.area.num; ++area) {
             bar.area.data[area].layout_column_start_offset = 32;
         }
-        // Two columns; reserve enough pages for all configured car apps, Clock and Settings.
+        // Keep one launcher entry for Car Display when the user returns Home.
         desktop_style.display.flags.enable_app_launcher_flex_size = 0;
         desktop_style.display.app_launcher.data.main.y_start = 76;
         desktop_style.display.app_launcher.data.main.size = gui::StyleSize::RECT_W_PERCENT(
             100, lv_display_get_vertical_resolution(display) - 76);
-        desktop_style.display.app_launcher.data.table.default_num = (car_apps::COUNT + 2 + 3) / 4;
+        desktop_style.display.app_launcher.data.table.default_num = 1;
         desktop_style.display.app_launcher.data.table.size = gui::StyleSize::RECT_W_PERCENT(
             100, lv_display_get_vertical_resolution(display) - 76 - 28);
         auto &desktop_icon = desktop_style.display.app_launcher.data.icon;
@@ -281,32 +236,10 @@ extern "C" void app_main(void)
             );
         }
 
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::Clock::requestInstance(), "Clock"), "Install Clock failed"
-        );
-        // Settings is an immersive full-screen page: it requests neither the
-        // status bar nor the navigation bar, so Brookesia sets the status bar
-        // visual mode to HIDE while the app is open.
-        ESP_UTILS_CHECK_FALSE_EXIT(
-            install_app(phone, apps::Settings::requestInstance(false, false), "Settings"),
-            "Install Settings failed"
-        );
-
-        if (lv_timer_create(update_status_bar_clock, 1000, phone) == nullptr) {
-            ESP_UTILS_LOGW("Create status-bar clock timer failed");
-        }
-        status_bar = phone->getDisplay().getStatusBar();
         if (boot_splash != nullptr) {
             lv_obj_delete(boot_splash);
         }
         lv_obj_invalidate(lv_display_get_screen_active(display));
-    }
-
-    const esp_err_t status_result = brookesia::system_status::start(status_bar, 1000);
-    if (status_result != ESP_OK) {
-        ESP_UTILS_LOGW(
-            "Battery/Wi-Fi status monitor unavailable: %s", esp_err_to_name(status_result)
-        );
     }
 
     const esp_err_t power_result = screen_power_start();

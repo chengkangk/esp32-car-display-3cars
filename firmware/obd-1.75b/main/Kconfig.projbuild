@@ -1,8 +1,0 @@
-menu "OBD development configuration"
-config OBD_WIFI_SSID
-    string "Development Wi-Fi SSID (2.4 GHz)"
-    default ""
-config OBD_WIFI_PASSWORD
-    string "Development Wi-Fi password"
-    default ""
-endmenu

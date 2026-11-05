@@ -53,7 +53,6 @@ private:
     static void motionTask(void *context);
     static void timerCallback(lv_timer_t *timer);
     static void touchCallback(lv_event_t *event);
-    static void homeCallback(lv_event_t *event);
     static void modeCallback(lv_event_t *event);
     static void dismissCallback(lv_event_t *event);
     static void brightnessCallback(lv_event_t *event);
@@ -71,6 +70,7 @@ private:
     void showControls(bool visible);
     void createControls(int width, int height);
     void updateModeControls();
+    void updateBatteryIcon();
     void selectMotion(bool motion);
     void setAutoDirection(int direction);
     void resetAutoInput(); // GUI caller; restart from the displayed view.
@@ -115,6 +115,8 @@ private:
     lv_obj_t *_root = nullptr, *_image[2] = {}, *_status = nullptr;
     lv_obj_t *_overlay = nullptr, *_motion_button = nullptr, *_touch_button = nullptr;
     lv_obj_t *_brightness_slider = nullptr, *_brightness_label = nullptr;
+    lv_obj_t *_battery_icon = nullptr;
+    int _battery_icon_state = -2;
     lv_timer_t *_timer = nullptr;
     Frame *_shown[2] = {};
     uint32_t _cycle_tick = 0, _fade_tick = 0, _selected = 0;

@@ -22,6 +22,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "systems/phone/esp_brookesia_phone.hpp"
+#include "systems/phone/assets/esp_brookesia_phone_assets.h"
 #include "freertos/task.h"
 extern "C" esp_err_t bsp_car_set_landscape_gap(bool landscape);
 extern "C" int bsp_car_get_awake_brightness(void);
@@ -165,6 +166,7 @@ bool CarDisplay::run()
 bool CarDisplay::back() { return notifyCoreClosed(); }
 bool CarDisplay::pause()
 {
+    screen_power_battery_monitor(false);
     _inertia.cancel(); _dragging = false;
     if (_touch_trace.exchange(false)) car_motion_trace_stop();
     if (_tilt.load()) _epoch.fetch_add(1);
@@ -174,6 +176,7 @@ bool CarDisplay::pause()
 }
 bool CarDisplay::resume()
 {
+    if (_controls_visible.load()) screen_power_battery_monitor(true);
     _force_full = true;
     _presented_epoch.store(UINT32_MAX);
     _cycle_tick = lv_tick_get();
@@ -212,6 +215,7 @@ bool CarDisplay::close()
 }
 void CarDisplay::releaseUi()
 {
+    screen_power_battery_monitor(false);
     portENTER_CRITICAL(&_comparison_lock);
     _comparison_frame = nullptr;
     portEXIT_CRITICAL(&_comparison_lock);
@@ -221,6 +225,7 @@ void CarDisplay::releaseUi()
     if (_root && lv_obj_is_valid(_root)) lv_obj_delete(_root);
     _root = _status = _overlay = _motion_button = _touch_button = nullptr;
     _brightness_slider = _brightness_label = nullptr;
+    _battery_icon = nullptr;
     _controls_visible.store(false);
     for (int i = 0; i < 2; ++i) {
         _image[i] = nullptr;
@@ -838,6 +843,7 @@ void CarDisplay::timerCallback(lv_timer_t *timer)
 }
 void CarDisplay::tick()
 {
+    if (_controls_visible.load()) updateBatteryIcon();
     if (screen_power_is_off() || screen_power_menu_is_open() || _controls_visible.load()) {
         _inertia.cancel(); _dragging = false;
         if (!_ui_was_gated && _tilt.load()) _epoch.fetch_add(1);
@@ -929,7 +935,7 @@ void CarDisplay::tick()
         if (frame->epoch != _epoch.load()) freeFrame(frame);
         else if (frame->error != ESP_OK) {
             ESP_LOGE(TAG, "Material/decode error: %s", esp_err_to_name(frame->error));
-            lv_label_set_text_fmt(_status, "SD car material unavailable (%s)\n/cars/frames.carpack\nUse Home to return",
+            lv_label_set_text_fmt(_status, "SD car material unavailable (%s)\n/cars/frames.carpack\nCheck SD card and restart",
                                  esp_err_to_name(frame->error));
             lv_obj_remove_flag(_status, LV_OBJ_FLAG_HIDDEN);
             freeFrame(frame);
@@ -1006,7 +1012,7 @@ void CarDisplay::tick()
     if (motion_error != ESP_OK) {
         _tilt.store(false);
         updateModeControls();
-        lv_label_set_text_fmt(_status, "QMI8658 unavailable (%s)\nTouch / Home still available", esp_err_to_name(motion_error));
+        lv_label_set_text_fmt(_status, "QMI8658 unavailable (%s)\nTouch still available", esp_err_to_name(motion_error));
         lv_obj_remove_flag(_status, LV_OBJ_FLAG_HIDDEN);
     }
     if (_tilt.load() && _benchmark.load() >= 8 && _count.load()) {
@@ -1022,10 +1028,6 @@ void CarDisplay::tick()
             }
         }
     }
-}
-void CarDisplay::homeCallback(lv_event_t *event)
-{
-    static_cast<CarDisplay *>(lv_event_get_user_data(event))->notifyCoreClosed();
 }
 void CarDisplay::createControls(int width, int height)
 {
@@ -1052,6 +1054,15 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_style_text_font(heading, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(heading, lv_color_white(), 0);
     lv_obj_set_pos(heading, 24, 28);
+
+    _battery_icon = lv_image_create(panel);
+    lv_image_set_src(_battery_icon, &esp_brookesia_image_large_status_bar_battery_level1_36_36);
+    lv_image_set_scale(_battery_icon, 185);
+    lv_obj_set_pos(_battery_icon, width - 122, 24);
+    lv_obj_set_style_image_recolor(_battery_icon, lv_color_white(), 0);
+    lv_obj_set_style_image_recolor_opa(_battery_icon, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(_battery_icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(_battery_icon, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t *dismiss = lv_button_create(panel);
     lv_obj_remove_style_all(dismiss);
@@ -1131,9 +1142,9 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_style_bg_color(choices, lv_color_hex(SETTINGS_MUTED), 0);
     lv_obj_set_style_bg_opa(choices, LV_OPA_COVER, 0);
     lv_obj_remove_flag(choices, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
-    const char *names[] = {LV_SYMBOL_REFRESH " Auto", "Touch", LV_SYMBOL_HOME " Home"};
-    const int button_width = (card_width - 8) / 3;
-    for (int i = 0; i < 3; ++i) {
+    const char *names[] = {LV_SYMBOL_REFRESH " Auto", "Touch"};
+    const int button_width = (card_width - 8) / 2;
+    for (int i = 0; i < 2; ++i) {
         lv_obj_t *button = lv_button_create(choices);
         lv_obj_remove_style_all(button);
         lv_obj_set_size(button, button_width, 72);
@@ -1150,15 +1161,18 @@ void CarDisplay::createControls(int width, int height)
         lv_obj_center(label);
         if (i == 0) _motion_button = button;
         if (i == 1) _touch_button = button;
-        lv_obj_add_event_cb(button, i == 2 ? homeCallback : modeCallback, LV_EVENT_CLICKED, this);
+        lv_obj_add_event_cb(button, modeCallback, LV_EVENT_CLICKED, this);
     }
 }
 void CarDisplay::showControls(bool visible)
 {
+    screen_power_battery_monitor(visible);
+    _battery_icon_state = -2;
     if (visible) { _inertia.cancel(); _dragging = false; }
     _controls_visible.store(visible);
     if (!_overlay) return;
     if (visible) {
+        updateBatteryIcon();
         const int value = std::clamp(bsp_car_get_awake_brightness(), 10, 100);
         lv_slider_set_value(_brightness_slider, value, LV_ANIM_OFF);
         lv_label_set_text_fmt(_brightness_label, "%d%%", value);
@@ -1167,6 +1181,23 @@ void CarDisplay::showControls(bool visible)
     } else {
         lv_obj_add_flag(_overlay, LV_OBJ_FLAG_HIDDEN);
     }
+}
+void CarDisplay::updateBatteryIcon()
+{
+    if (!_battery_icon) return;
+    const int state = screen_power_battery_icon();
+    if (state == _battery_icon_state) return;
+    _battery_icon_state = state;
+    if (state < 0 || state > 4) { lv_obj_add_flag(_battery_icon, LV_OBJ_FLAG_HIDDEN); return; }
+    static const lv_image_dsc_t *const icons[] = {
+        &esp_brookesia_image_large_status_bar_battery_level1_36_36,
+        &esp_brookesia_image_large_status_bar_battery_level2_36_36,
+        &esp_brookesia_image_large_status_bar_battery_level3_36_36,
+        &esp_brookesia_image_large_status_bar_battery_level4_36_36,
+        &esp_brookesia_image_large_status_bar_battery_charge_36_36,
+    };
+    lv_image_set_src(_battery_icon, icons[state]);
+    lv_obj_remove_flag(_battery_icon, LV_OBJ_FLAG_HIDDEN);
 }
 void CarDisplay::updateModeControls()
 {

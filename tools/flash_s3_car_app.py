@@ -1,5 +1,4 @@
 """Flash the temporary car-app profile only to the backed-up S3 V2 device."""
-raise SystemExit("OBD repository: legacy 1.8 V2 flashing is disabled; 1.75-B is not adapted. See README.md.")
 import hashlib
 import argparse
 from contextlib import ExitStack
@@ -23,6 +22,8 @@ def main():
     parser.add_argument("--expected-mac", help="Live device MAC required with --skip-backup")
     parser.add_argument("--no-stub", action="store_true", help="Use ROM commands without uploading the RAM stub")
     args = parser.parse_args()
+    if not args.sd_app_only or not args.backup_manifest or args.skip_backup or args.no_stub:
+        raise SystemExit("This repository requires --sd-app-only and an explicit verified backup manifest")
     if args.skip_backup and (not args.sd_app_only or args.backup_manifest or not args.expected_mac):
         raise SystemExit("--skip-backup requires --sd-app-only and --expected-mac, and cannot use --backup-manifest")
     if args.no_stub and not args.skip_backup:
@@ -43,11 +44,11 @@ def main():
             raise SystemExit("Another device requires app-only flashing")
         record = json.loads(args.backup_manifest.read_text(encoding="utf-8"))
         if (record.get("board") != "ESP32-S3-Touch-AMOLED-1.8 V2" or
-                record.get("chip") != "ESP32-S3" or record.get("size_bytes") != 0x1000000 or
-                not record.get("device_digest_verified") or record.get("device_flash_written") is not False):
+                record.get("chip") != "ESP32-S3" or record.get("flash_size") != 0x1000000 or
+                not record.get("whole_flash_verified") or record.get("local_md5") != record.get("device_md5")):
             raise SystemExit("Unverified or incompatible device backup manifest")
         backup_dir = args.backup_manifest.resolve().parent
-        backup = (backup_dir / record["file"]).resolve()
+        backup = (backup_dir / record["backup"]).resolve()
         if not backup.is_relative_to(backup_dir):
             raise SystemExit("Backup path escapes its manifest directory")
         expected_mac, backup_sha = record["mac"], record["sha256"]

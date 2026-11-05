@@ -1,8 +1,4 @@
 backups/
-/build-obd/
-/tools/obd-runtime/
-/tools/obd-host/
-/vendor/ESP32-S3-Touch-AMOLED-1.75/
 waveshare-official-main.zip
 **/build/
 **/build-c5/
