@@ -8,10 +8,6 @@
   "board_source": "firmware/s3-car-app/main/idf_component.yml",
   "development_status": "docs/car-display-1.8-v2.md",
   "enabled_apps": ["Car Display"],
-  "material_archive": "car-material/2026-11-2/mr2.rar",
-  "material_config": "assets/active-material.json",
-  "material_pack": "assets/prepared/mr2-720-2026-11-02/frames.carpack",
-  "material_sha256": "6ef9d0d1c32520364966cdb1a2701e86604fe5312b89d553df6ab6cccf7c7663",
   "build_log": "artifacts/car-only-2026-11-05/firmware-build-retry.log",
   "source_baseline": {
     "local_repository": "E:/project/esp32-car-display",
@@ -23,9 +19,10 @@
     "assets/source/mr2-2026-11-02/clock/*",
     "tools/s3_clock/clock_frame_*.rgb565"
   ],
-  "device_identity": {"board": "ESP32-S3-Touch-AMOLED-1.8 V2", "chip": "ESP32-S3", "mac": "44:bd:8d:78:af:78", "flash_bytes": 16777216, "last_observed_port": "COM16", "identified_date": "2026-11-05"},
-  "device_backup": "backups/s3-v2-2026-11-05-44bd8d78af78-verified/manifest.json",
+  "device_identity": {"board": "ESP32-S3-Touch-AMOLED-1.8 V2", "chip": "ESP32-S3", "mac": "44:bd:8d:78:2a:e0", "flash_bytes": 16777216, "last_observed_port": "COM17", "identified_date": "2026-11-06"},
+  "device_backup": "backups/s3-v2-2026-11-06-44bd8d782ae0-preflight/manifest.json",
+  "supplier_backup": "backups/s3-v2-supplier-2026-11-08-44bd8d78b71c/manifest.json",
+  "supplier_flash_baseline": "s3-supplier-flash-baseline.json",
   "deployment_record": "docs/car-display-1.8-v2.md",
-  "last_deployment": {"date": "2026-11-05", "flash_record": "artifacts/car-flash-2026-11-05/app-write/flash.json", "startup_log": "artifacts/car-flash-2026-11-05/startup.log", "sd_material_updated": false, "visual_touch_acceptance": "pending"},
   "remote_repository": null
 }

@@ -10,6 +10,6 @@
 
 1. 运行 `python tools/build_frame_pack.py` 生成本仓库的汽车素材包。
 2. 运行 `tools/build_s3_car_app.ps1` 构建 `firmware/s3-car-app`。构建缓存保存在本仓库 `build-s3-app`。
-3. 应用烧录须先识别实际设备并核对匹配备份和分区；`tools/flash_s3_car_app.py` 只接受显式备份及应用区写入。SD 安装入口仍保持禁用，需先审查和确认素材。
+3. 常规应用烧录使用 `product.json` 登记的商家基准清单。烧录器核对实时 MAC、分区表与厂家资源摘要，仅写应用区。SD 素材使用已核对的包并验证设备回读。
 
 此仓库与 `E:/project/esp32-car-display` 独立维护，不从对方构建目录取镜像，也不复制对方源码。本仓库的厂家组件、生成资源、构建目录和设备记录分别保存。

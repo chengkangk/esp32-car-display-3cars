@@ -1,5 +1,6 @@
 """Build an independent, checksummed JPEG frame pack for the measured C5 board."""
 
+import argparse
 import hashlib
 import io
 import json
@@ -49,8 +50,14 @@ def validate_pack(data, capacity=BANK_BYTES, max_width=280, max_height=240):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, help="Repository-local material config with a new output directory")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    material = load_material()
+    material = load_material(args.config)
+    output = material["output"]
+    if args.config is not None and output.exists():
+        parser.error(f"Output directory already exists: {output}")
     frames = ordered_frames(material)
     order = material.get("frame_order", "forward")
     if order == "reverse_keep_first":
@@ -92,8 +99,7 @@ def main():
     header = HEADER.pack(MAGIC, 1, len(frames), width, height, total, zlib.crc32(table), zlib.crc32(payload), crc)
     pack = header + table + payload
     result = validate_pack(pack, capacity, width, height)
-    output = material["output"]
-    output.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=args.config is None)
     (output / "frames.carpack").write_bytes(pack)
     result.update({"material_id": material["id"],
                    "frame_order": order,

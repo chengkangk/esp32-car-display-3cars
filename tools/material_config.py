@@ -6,8 +6,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_material():
-    config = json.loads((ROOT / "assets/active-material.json").read_text(encoding="utf-8"))
+def load_material(config_path=None):
+    config_path = (ROOT / (config_path or "assets/active-material.json")).resolve()
+    if not config_path.is_relative_to(ROOT):
+        raise ValueError("Material config must stay within the project")
+    config = json.loads(config_path.read_text(encoding="utf-8"))
     for key in ("source", "output", "archive"):
         path = (ROOT / config[key]).resolve()
         if not path.is_relative_to(ROOT):

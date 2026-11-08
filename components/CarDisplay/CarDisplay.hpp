@@ -127,7 +127,7 @@ private:
     bool _ui_was_gated = false;
     bool _dragging = false, _gesture_moved = false;
     bool _auto_running = false;
-    int _auto_direction = 1; // Right swipe direction (counterclockwise) until changed.
+    int _auto_direction = 1; // Counterclockwise until changed by a swipe.
     CarAutoControl _auto_control; // GUI-only constant-speed target producer.
     CarTouchInertia _inertia;
     int32_t _last_x = 0, _press_x = 0, _press_y = 0, _drag_pixels = 0;

@@ -1,5 +1,4 @@
 """Install the selected car pack to the board's SD card over local USB."""
-raise SystemExit("SD installation is disabled pending review for the current 1.8 V2 deployment. See README.md.")
 import argparse
 import base64
 import hashlib
@@ -24,7 +23,7 @@ class Installer:
         self.connection.open()
         self.log = log
 
-    def command(self, command, operation, value=None, timeout=10, retry=False):
+    def command(self, command, operation, value=None, timeout=10, retry=False, on_line=None):
         for attempt in range(3 if retry else 1):
             self.connection.write((command + "\n").encode("ascii"))
             self.connection.flush()
@@ -34,6 +33,8 @@ class Installer:
                 if not line:
                     continue
                 self.log.write(line)
+                if on_line is not None:
+                    on_line(line)
                 match = re.search(rb"CARUSB (OK|ERROR) ([A-Z_]+) (\d+)", line)
                 if not match:
                     continue
@@ -62,12 +63,10 @@ def main():
     args = parser.parse_args()
     if args.slot is not None and not 1 <= args.slot <= 8:
         parser.error("slot must be 1..8")
-    material = load_material()
-    if args.prepared:
-        material["output"] = args.prepared
-    pack = material["output"] / "frames.carpack"
+    prepared = args.prepared if args.prepared is not None else load_material()["output"]
+    pack = prepared / "frames.carpack"
     data = pack.read_bytes()
-    manifest = json.loads((material["output"] / "manifest.json").read_text())
+    manifest = json.loads((prepared / "manifest.json").read_text(encoding="utf-8"))
     sha = hashlib.sha256(data).hexdigest()
     if sha != manifest["sha256"] or len(data) != manifest["bytes"]:
         raise SystemExit("Local material pack does not match its manifest")

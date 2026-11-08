@@ -522,15 +522,20 @@ void CarDisplay::workerLoop()
                 return app->_stop.load() || app->_paused.load() || app->_codec_cancel.load() ||
                     screen_power_is_off() || screen_power_menu_is_open() || app->_controls_visible.load();
             };
+            bool prepared = false;
             if(_codec_verify.load()) car_qoi_verify(cancel,this,car_apps::DIRECTORIES[_material_index]);
-            else if(_codec_prepare.load()) car_qoi_prepare(cancel,this,car_apps::DIRECTORIES[_material_index]);
+            else if(_codec_prepare.load()) prepared = car_qoi_prepare(cancel,this,car_apps::DIRECTORIES[_material_index]);
             else car_codec_bench(cancel,this,car_apps::DIRECTORIES[_material_index]);
-            _codec_running.store(false);
-            if(pack.openPreferred(_stop)!=ESP_OK) break;
+            if (pack.openPreferred(_stop) != ESP_OK) {
+                _codec_running.store(false);
+                break;
+            }
             _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());
             _epoch.fetch_add(1); _requested.store(_latest_requested.load());
             reader = std::make_unique<CarReadPipeline>(pack, input, FRAME_INPUT_CAPACITY); reader->start();
             storage_mode = 0;
+            _codec_running.store(false);
+            if (prepared && pack.qoi()) ESP_LOGI(TAG, "QOIPREP READY");
             continue;
         }
         if (storage_mode != mode) {
@@ -1342,16 +1347,16 @@ void CarDisplay::touchCallback(lv_event_t *event)
         if (!app->_tilt.load()) app->selectMotion(false);
     }
     if (!app->_count.load()) return;
+    const int32_t delta = app->_last_x - point.x;
     if (app->_tilt.load()) {
-        const int32_t delta = point.x - app->_last_x;
         if (std::abs(delta) >= 3 || (app->_auto_direction == 0 && point.x != app->_press_x)) {
-            app->setAutoDirection((app->_auto_direction == 0 ? point.x - app->_press_x : delta) < 0 ? -1 : 1);
+            app->setAutoDirection((app->_auto_direction == 0 ? app->_press_x - point.x : delta) < 0 ? -1 : 1);
             app->_last_x = point.x;
         }
         return;
     }
-    app->_inertia.sample(point.x - app->_last_x, lv_tick_get());
-    app->_drag_pixels += point.x - app->_last_x;
+    app->_inertia.sample(delta, lv_tick_get());
+    app->_drag_pixels += delta;
     app->_last_x = point.x;
     const int32_t frames = app->_drag_pixels / 2;
     if (!frames) return;

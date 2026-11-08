@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "board": "ESP32-S3-Touch-AMOLED-1.8 V2",
+  "chip": "ESP32-S3",
+  "flash_size": 16777216,
+  "source_mac": "44:bd:8d:78:b7:1c",
+  "source_backup_sha256": "06702a4d6926862473127efb1c38a9bc8e1d4087e79d4f031cc7b4e9321ea047",
+  "factory_partition": {
+    "type": 0,
+    "subtype": 0,
+    "offset": 2097152,
+    "size": 8388608
+  },
+  "storage_partition": {
+    "type": 1,
+    "subtype": 130,
+    "offset": 10485760,
+    "size": 6291456
+  },
+  "partition_table_md5": "4fcf28ac5eb3b06f6aa802d24fd67f83",
+  "manufacturer_storage_md5": "abf3fc52ab8e8d557148cc656d014b26"
+}
