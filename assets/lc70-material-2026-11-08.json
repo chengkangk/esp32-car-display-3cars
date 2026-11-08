@@ -1,0 +1,13 @@
+{
+  "id": "lc70-720-2026-11-08",
+  "display_name": "丰田 LC70 720帧",
+  "archive": "car-material/2026-11-8/丰田lc70.rar",
+  "source": "assets/source/lc70-2026-11-08/car",
+  "filename_pattern": "^lc\\.70\\.(\\d+)\\.jpg$",
+  "frame_order": "forward",
+  "output": "assets/prepared/lc70-720-2026-11-08-forward",
+  "target_width": 448,
+  "target_height": 368,
+  "pack_capacity_bytes": 67108864,
+  "preserve_jpeg": true
+}

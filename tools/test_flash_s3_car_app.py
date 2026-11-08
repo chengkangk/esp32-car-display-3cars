@@ -1,29 +1,27 @@
-"""Check flash baseline preflight and application-only writes without a device."""
+"""Exercise live partition validation and app-only writes without a device."""
 import hashlib
 import json
-import struct
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import flash_s3_car_app as flash
 
 
-class BackupScopeTests(unittest.TestCase):
-    source_mac = "02:00:00:00:00:01"
-    target_mac = "02:00:00:00:00:02"
+def partition(name, kind, subtype, offset, size, flags=0):
+    return flash.PARTITION_ENTRY.pack(b"\xaa\x50", kind, subtype, offset, size, name, flags)
 
-    @classmethod
-    def setUpClass(cls):
-        data = bytearray(0x1000000)
-        for position, kind, subtype, offset, size, name in (
-                (0x8000, 0, 0, 0x200000, 0x800000, b"factory"),
-                (0x8020, 1, 0x82, 0xa00000, 0x600000, b"storage")):
-            struct.pack_into("<HBBII16sI", data, position, 0x50aa, kind, subtype, offset, size, name, 0)
-        cls.backup = bytes(data)
-        cls.md5 = hashlib.md5(cls.backup).hexdigest()
-        cls.sha256 = hashlib.sha256(cls.backup).hexdigest()
+
+def partition_table(*entries):
+    data = b"".join(entries)
+    data += flash.TABLE_MD5_PREFIX + hashlib.md5(data).digest()
+    return data.ljust(flash.SECTOR_SIZE, b"\xff")
+
+
+class AppOnlyFlashTests(unittest.TestCase):
+    mac = "02:00:00:00:00:02"
+    image = b"A" * 4097
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -32,46 +30,19 @@ class BackupScopeTests(unittest.TestCase):
         self.output = self.root / "evidence"
         build = self.root / "build-s3-app"
         build.mkdir()
-        (build / "s3_car_app.bin").write_bytes(b"test application")
-        self.record = {
-            "board": "ESP32-S3-Touch-AMOLED-1.8 V2", "chip": "ESP32-S3",
-            "flash_size": len(self.backup), "mac": self.source_mac, "backup": "whole-flash.bin",
-            "backup_scope": "supplier", "whole_flash_verified": True, "sha256": self.sha256,
-            "local_md5": self.md5, "device_md5": self.md5,
-        }
-        self.baseline = {
-            "schema_version": 1, "board": flash.BOARD, "chip": flash.CHIP,
-            "flash_size": len(self.backup), "source_mac": self.source_mac,
-            "source_backup_sha256": self.sha256,
-            "factory_partition": {"type": 0, "subtype": 0, "offset": 0x200000, "size": 0x800000},
-            "storage_partition": {"type": 1, "subtype": 0x82, "offset": 0xa00000, "size": 0x600000},
-            "partition_table_md5": hashlib.md5(self.backup[0x8000:0x9000]).hexdigest(),
-            "manufacturer_storage_md5": hashlib.md5(self.backup[0xa00000:]).hexdigest(),
-        }
+        (build / "s3_car_app.bin").write_bytes(self.image)
+        self.factory = partition(b"factory", 0, 0, 0x200000, 0x6000)
+        self.storage = partition(b"storage", 1, 0x82, 0x206000, 0x2000)
         self.esp = Mock(CHIP_NAME="ESP32-S3")
-        self.esp.read_mac.return_value = bytes.fromhex(self.target_mac.replace(":", ""))
+        self.esp.read_mac.return_value = bytes.fromhex(self.mac.replace(":", ""))
         self.esp.run_stub.return_value = self.esp
-        self.esp.flash_md5sum.side_effect = lambda offset, size: hashlib.md5(
-            self.backup[offset:offset + size]).hexdigest()
+        self.esp.read_flash.return_value = partition_table(self.factory, self.storage)
+        self.esp.flash_md5sum.return_value = "a" * 32
         self.writes = []
 
-    def write_backup(self):
-        (self.root / "whole-flash.bin").write_bytes(self.backup)
-        manifest = self.root / "manifest.json"
-        manifest.write_text(json.dumps(self.record), encoding="utf-8")
-        return manifest
-
-    def run_flash(self, target_mac=None, legacy=False):
-        if legacy:
-            source = ["--backup-manifest", str(self.write_backup())]
-        else:
-            baseline = self.root / "baseline.json"
-            baseline.write_text(json.dumps(self.baseline), encoding="utf-8")
-            source = ["--supplier-baseline", str(baseline)]
+    def run_flash(self, expected_mac=None):
         args = ["flash_s3_car_app.py", "--sd-app-only", "--port", "test",
-                "--output-dir", str(self.output), *source]
-        if target_mac is not None:
-            args += ["--expected-mac", target_mac]
+                "--expected-mac", expected_mac or self.mac, "--output-dir", str(self.output)]
 
         def write_flash(_esp, addr_data, **options):
             self.assertFalse(options["erase_all"])
@@ -84,60 +55,52 @@ class BackupScopeTests(unittest.TestCase):
               patch.object(flash, "detect_flash_size", return_value="16MB")):
             flash.main()
 
-    def test_supplier_baseline_accepts_a_different_target_mac_without_backup_file(self):
-        self.run_flash(self.target_mac)
-        self.assertEqual(self.writes, [(0x200000, b"test application")])
+    def test_live_layout_writes_app_only_and_hashes_two_preserved_regions(self):
+        self.run_flash()
+        self.assertEqual(self.writes, [(0x200000, self.image)])
+        self.esp.read_flash.assert_called_once_with(0x8000, 0x1000)
+        ranges = [call(0, 0x200000), call(0x202000, 0x1000000 - 0x202000)]
+        self.assertEqual(self.esp.flash_md5sum.call_args_list, ranges * 2)
         result = json.loads((self.output / "flash.json").read_text(encoding="utf-8"))
-        self.assertEqual(result["backup_source_mac"], self.source_mac)
-        self.assertEqual(result["live_mac"], self.target_mac)
-        self.assertTrue(result["flash_baseline_verified"])
-        self.assertNotIn("factory_backup_verified", result)
-        self.assertTrue(result["manufacturer_storage_unchanged"])
-        self.esp.read_flash.assert_not_called()
-        self.assertFalse((self.root / "whole-flash.bin").exists())
-
-    def test_supplier_baseline_requires_explicit_target_mac(self):
-        with self.assertRaises(SystemExit):
-            self.run_flash()
-        self.esp.read_mac.assert_not_called()
-        self.assertEqual(self.writes, [])
+        self.assertEqual(result["factory_partition"]["size"], 0x6000)
+        self.assertEqual(result["erase_range"], {"offset": "0x200000", "bytes": 0x2000})
+        self.assertTrue(result["partition_layout_verified"])
+        self.assertTrue(result["preserved_regions_unchanged"])
 
     def test_wrong_live_mac_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "Unexpected chip or device MAC"):
-            self.run_flash(self.source_mac)
+            self.run_flash("02:00:00:00:00:03")
+        self.esp.read_flash.assert_not_called()
         self.assertEqual(self.writes, [])
 
-    def test_layout_or_storage_mismatch_is_refused(self):
-        original_digest = self.esp.flash_md5sum.side_effect
-        for mismatched_offset in (0x8000, 0xa00000):
-            with self.subTest(mismatched_offset=mismatched_offset):
-                self.esp.flash_md5sum.side_effect = lambda offset, size: (
-                    "0" * 32 if offset == mismatched_offset else original_digest(offset, size))
-                with self.assertRaisesRegex(RuntimeError, "differ from the selected baseline"):
-                    self.run_flash(self.target_mac)
-                self.assertEqual(self.writes, [])
-
-    def test_legacy_manifest_is_still_bound_to_source_mac(self):
-        del self.record["backup_scope"]
-        with self.assertRaisesRegex(SystemExit, "Unexpected chip or device MAC"):
-            self.run_flash(legacy=True)
+    def test_sector_rounded_erase_must_fit_factory(self):
+        too_small = partition(b"factory", 0, 0, 0x200000, 0x1fff)
+        self.esp.read_flash.return_value = partition_table(too_small)
+        with self.assertRaisesRegex(SystemExit, "erase range does not fit"):
+            self.run_flash()
         self.assertEqual(self.writes, [])
 
-    def test_invalid_baseline_is_rejected_before_connecting(self):
-        self.baseline["manufacturer_storage_md5"] = None
-        with self.assertRaisesRegex(SystemExit, "Invalid S3 V2 flash baseline"):
-            self.run_flash(self.target_mac)
-        self.esp.read_mac.assert_not_called()
+    def test_overlapping_partitions_are_refused(self):
+        overlaps_factory = partition(b"storage", 1, 0x82, 0x203000, 0x2000)
+        self.esp.read_flash.return_value = partition_table(self.factory, overlaps_factory)
+        with self.assertRaisesRegex(SystemExit, "Overlapping live partitions"):
+            self.run_flash()
         self.assertEqual(self.writes, [])
 
-    def test_export_validated_baseline_without_connecting(self):
-        output = self.root / "baseline.json"
-        args = ["flash_s3_car_app.py", "--backup-manifest", str(self.write_backup()),
-                "--export-supplier-baseline", str(output)]
-        with patch("sys.argv", args), patch.object(flash.esptool, "detect_chip") as connect:
-            flash.main()
-        connect.assert_not_called()
-        self.assertEqual(json.loads(output.read_text(encoding="utf-8")), self.baseline)
+    def test_corrupt_partition_table_is_refused(self):
+        table = bytearray(self.esp.read_flash.return_value)
+        table[8] ^= 1
+        self.esp.read_flash.return_value = bytes(table)
+        with self.assertRaisesRegex(SystemExit, "partition table checksum mismatch"):
+            self.run_flash()
+        self.assertEqual(self.writes, [])
+
+    def test_preserved_region_change_is_reported_as_failure(self):
+        self.esp.flash_md5sum.side_effect = ["a" * 32] * 3 + ["b" * 32]
+        with self.assertRaisesRegex(RuntimeError, "outside the application erase range changed"):
+            self.run_flash()
+        self.esp.hard_reset.assert_not_called()
+        self.assertFalse((self.output / "flash.json").exists())
 
 
 if __name__ == "__main__":

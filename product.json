@@ -22,7 +22,6 @@
   "device_identity": {"board": "ESP32-S3-Touch-AMOLED-1.8 V2", "chip": "ESP32-S3", "mac": "44:bd:8d:78:2a:e0", "flash_bytes": 16777216, "last_observed_port": "COM17", "identified_date": "2026-11-06"},
   "device_backup": "backups/s3-v2-2026-11-06-44bd8d782ae0-preflight/manifest.json",
   "supplier_backup": "backups/s3-v2-supplier-2026-11-08-44bd8d78b71c/manifest.json",
-  "supplier_flash_baseline": "s3-supplier-flash-baseline.json",
   "deployment_record": "docs/car-display-1.8-v2.md",
   "remote_repository": null
 }

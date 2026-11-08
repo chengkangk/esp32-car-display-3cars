@@ -24,4 +24,4 @@
 
 2026-11-08 在 COM14 / `44:bd:8d:78:b2:a4` 安装 Lotus 素材 `lotus-720-2026-10-25`。JPEG 安装回读通过，QOI 全帧 RGB565 与脏区覆盖校验通过，最终启动日志显示加载了 720 帧、448×368 的 QOI。证据位于 `artifacts/2026-11-08-car-material-2026-10-25-attempt-1`。
 
-2026-11-08 从商家新设备 COM18 / `44:bd:8d:78:b7:1c` 读取 16 MiB 整片镜像。设备与本地 MD5 均为 `b88e632c05a45cf59c1e2f9c21050706`，SHA-256 为 `06702a4d6926862473127efb1c38a9bc8e1d4087e79d4f031cc7b4e9321ea047`。这两个摘要均与 COM17 的预烧录备份记录一致。恢复清单由 `product.json` 的 `supplier_backup` 引用。从已验证镜像导出的 `s3-supplier-flash-baseline.json` 用于常规烧录，通过 `supplier_flash_baseline` 定位。烧录时读取该清单，实时检查目标 MAC、实际分区表和厂家资源。此次设备操作只读备份。
+2026-11-08 从商家新设备 COM18 / `44:bd:8d:78:b7:1c` 读取 16 MiB 整片镜像。设备与本地 MD5 均为 `b88e632c05a45cf59c1e2f9c21050706`，SHA-256 为 `06702a4d6926862473127efb1c38a9bc8e1d4087e79d4f031cc7b4e9321ea047`。这两个摘要均与 COM17 的预烧录备份记录一致。恢复清单由 `product.json` 的 `supplier_backup` 引用。此次设备操作只读备份。
