@@ -1,10 +1,20 @@
 {
-  "count": 1,
+  "count": 3,
   "materials": [
     {
-      "name": "Car Display",
-      "archive": "car-material/2026-11-2/mr2.rar",
-      "prepared": "assets/prepared/mr2-720-2026-11-02"
+      "name": "Benz V-Class",
+      "archive": "car-material/2026-11-8-3car/奔驰vclass染.rar",
+      "prepared": "artifacts/three-car-2026-11-08/prepared/vclass"
+    },
+    {
+      "name": "Benz C63",
+      "archive": "car-material/2026-11-8-3car/奔驰c63.rar",
+      "prepared": "artifacts/three-car-2026-11-08/prepared/c63"
+    },
+    {
+      "name": "Bentley",
+      "archive": "car-material/2026-11-8-3car/宾利.rar",
+      "prepared": "artifacts/three-car-2026-11-08/prepared/bentley"
     }
   ]
 }

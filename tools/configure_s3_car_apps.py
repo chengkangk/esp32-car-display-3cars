@@ -49,10 +49,7 @@ def main():
                 raise ValueError(f"Pack digest mismatch: {source}")
             output = args.stage_sd / directory.removeprefix("/sdcard/")
             output.mkdir(parents=True, exist_ok=True)
-            for name in ("frames.carpack", "frames.qoipack"):
-                source = prepared / name
-                if source.exists():
-                    shutil.copyfile(source, output / name)
+            shutil.copyfile(source, output / "frames.carpack")
             records.append({"name": name, "archive": material["archive"],
                             "sd_directory": directory, "sha256": manifest["sha256"]})
         (args.stage_sd / "car-apps-manifest.json").write_text(

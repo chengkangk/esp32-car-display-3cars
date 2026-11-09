@@ -94,7 +94,13 @@ void handle(char *line, uint8_t *bytes)
         if (output || !bsp_display_lock(1000)) { reply("ERROR", "CODEC"); return; }
         bool prepare=!strcmp(command,"QOIPREP");
         bool verify=!strcmp(command,"QOICHECK");
-        bool ok=esp_brookesia::apps::CarDisplay::requestInstance(selected)->codecBenchmark(prepare,verify);
+        using esp_brookesia::apps::CarDisplay;
+        auto *app = CarDisplay::requestInstance(selected);
+        // Installation returns to Home and stops the decode worker. Start the
+        // selected app through its normal lifecycle before queuing conversion.
+        bool ok = app && (!prepare || app->materialInUse() ||
+                         (CarDisplay::allClosed() && app->requestStart()));
+        if (ok) ok = app->codecBenchmark(prepare, verify);
         bsp_display_unlock(); reply(ok?"OK":"ERROR",verify?"QOICHECK":prepare?"QOIPREP":"CODEC"); return;
     }
     if (!strcmp(command, "BENCH")) {
@@ -111,11 +117,15 @@ void handle(char *line, uint8_t *bytes)
         if (output || sscanf(context, "%lu %lx", &total, &crc) != 2 || total < 64 || total > LIMIT) {
             reply("ERROR", "BEGIN"); return;
         }
-        bool idle = false;
-        if (!CarPack::installing.compare_exchange_strong(idle, true)) { reply("ERROR", "BUSY"); return; }
-        if (esp_brookesia::apps::CarDisplay::anyMaterialInUse()) {
-            CarPack::installing.store(false); reply("ERROR", "CLOSE_CAR_APP"); return;
-        }
+        if (!bsp_display_lock(1000)) { reply("ERROR", "GUI_BUSY"); return; }
+        // Serialize the install reservation with CarDisplay::run(). Release
+        // the display lock before starting any SD operations.
+        const bool busy = CarPack::installing.load();
+        const bool in_use = esp_brookesia::apps::CarDisplay::anyMaterialInUse();
+        if (!busy && !in_use) CarPack::installing.store(true);
+        bsp_display_unlock();
+        if (busy) { reply("ERROR", "BUSY"); return; }
+        if (in_use) { reply("ERROR", "CLOSE_CAR_APP"); return; }
         esp_err_t result = storage_service_acquire(&lease);
         storage_service_info_t info = {};
         if (result == ESP_OK) result = storage_service_get_info(&info);

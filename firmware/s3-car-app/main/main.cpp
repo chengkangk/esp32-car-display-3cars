@@ -6,16 +6,21 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <new>
 
 #include "bsp/esp-bsp.h"
+#include "driver/gpio.h"
 #include "esp_brookesia.hpp"
 #include "systems/phone/stylesheets/default/dark/stylesheet.hpp"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "freertos/task.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 
 #include "CarDisplay.hpp"
+#include "CarPack.hpp"
 #include "ScreenPower.hpp"
 #include "car_sd_install.hpp"
 #include "storage_service.h"
@@ -34,6 +39,11 @@ using namespace esp_brookesia::systems::phone;
 extern "C" bool car_spi_pipeline_enable(lv_display_t *display);
 
 namespace {
+
+constexpr gpio_num_t BOOT_GPIO = GPIO_NUM_0;
+constexpr char SELECTION_NAMESPACE[] = "car_display";
+constexpr char SELECTION_KEY[] = "last_slot";
+std::atomic<uint8_t> last_car_slot{0};
 
 // esp_lvgl_port's own ESP_LVGL_PORT_INIT_CONFIG() default of 7168 bytes is sized
 // for the plain LVGL peripheral demos.  The Brookesia phone launcher resolves a
@@ -77,6 +87,96 @@ bool install_app(Phone *phone, systems::base::App *app, const char *name)
     }
     ESP_UTILS_LOGI("Installed %s (id: %d)", name, app_id);
     return true;
+}
+
+bool open_car(Phone *phone, size_t slot)
+{
+    auto *app = apps::CarDisplay::requestInstance(slot);
+    const systems::base::Context::AppEventData event = {
+        .id = app->getId(),
+        .type = systems::base::Context::AppEventType::START,
+        .data = nullptr,
+    };
+    return phone->sendAppEvent(&event) && phone->getManager().getActiveApp() == app;
+}
+
+void remember_car_start(lv_event_t *event)
+{
+    using Context = systems::base::Context;
+    const auto *app_event = static_cast<const Context::AppEventData *>(lv_event_get_param(event));
+    if (app_event == nullptr || app_event->type != Context::AppEventType::START) return;
+
+    auto *phone = static_cast<Phone *>(lv_event_get_user_data(event));
+    const auto *active = phone->getManager().getActiveApp();
+    if (active == nullptr || active->getId() != app_event->id) return;
+    for (uint8_t slot = 0; slot < car_apps::COUNT; ++slot) {
+        if (active == apps::CarDisplay::requestInstance(slot)) {
+            last_car_slot.store(slot);
+            return;
+        }
+    }
+}
+
+void service_car_selection(Phone *phone, bool nvs_ready, nvs_handle_t nvs, uint8_t saved_slot)
+{
+    const gpio_config_t config = {
+        .pin_bit_mask = 1ULL << BOOT_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    const esp_err_t gpio_result = gpio_config(&config);
+    if (gpio_result != ESP_OK) {
+        ESP_UTILS_LOGW("BOOT button unavailable: %s", esp_err_to_name(gpio_result));
+        if (!nvs_ready) return;
+    }
+
+    // Require a stable release first if BOOT is held as the firmware starts.
+    bool stable_pressed = true;
+    bool last_sample_pressed = true;
+    TickType_t sample_changed = xTaskGetTickCount();
+    TickType_t save_retry_started = sample_changed;
+    bool retry_save = false;
+    for (;;) {
+        const TickType_t now = xTaskGetTickCount();
+        if (gpio_result == ESP_OK) {
+            const bool pressed = gpio_get_level(BOOT_GPIO) == 0;
+            if (pressed != last_sample_pressed) {
+                last_sample_pressed = pressed;
+                sample_changed = now;
+            }
+            if (pressed != stable_pressed && now - sample_changed >= pdMS_TO_TICKS(30)) {
+                stable_pressed = pressed;
+                if (pressed && bsp_display_lock(1000)) {
+                    if (!CarPack::installing.load() && !screen_power_is_off()) {
+                        const size_t next_slot = (last_car_slot.load() + 1) % car_apps::COUNT;
+                        if (!open_car(phone, next_slot)) {
+                            ESP_UTILS_LOGW("BOOT switch to %s failed", car_apps::NAMES[next_slot]);
+                        }
+                    }
+                    bsp_display_unlock();
+                }
+            }
+        }
+
+        // The launcher callback only records the selection in RAM. Commit on
+        // this task outside the display lock, and only when the slot changes.
+        const uint8_t selected = last_car_slot.load();
+        if (nvs_ready && (selected != saved_slot || retry_save) &&
+            (!retry_save || now - save_retry_started >= pdMS_TO_TICKS(1000))) {
+            esp_err_t result = nvs_set_u8(nvs, SELECTION_KEY, selected);
+            if (result == ESP_OK) result = nvs_commit(nvs);
+            retry_save = result != ESP_OK;
+            if (retry_save) {
+                save_retry_started = xTaskGetTickCount();
+                ESP_UTILS_LOGW("Save Car Display selection failed: %s", esp_err_to_name(result));
+            } else {
+                saved_slot = selected;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
 
 lv_obj_t *create_boot_splash(lv_display_t *display)
@@ -179,6 +279,18 @@ extern "C" void app_main(void)
     bsp_display_unlock();
 
     ESP_UTILS_CHECK_ERROR_EXIT(init_nvs(), "Initialize NVS failed");
+    nvs_handle_t selection_nvs = 0;
+    const esp_err_t nvs_result = nvs_open(SELECTION_NAMESPACE, NVS_READWRITE, &selection_nvs);
+    uint8_t boot_slot = 0;
+    if (nvs_result == ESP_OK) {
+        uint8_t stored_slot = 0;
+        if (nvs_get_u8(selection_nvs, SELECTION_KEY, &stored_slot) == ESP_OK && stored_slot < car_apps::COUNT) {
+            boot_slot = stored_slot;
+        }
+    } else {
+        ESP_UTILS_LOGW("Car Display selection storage unavailable: %s", esp_err_to_name(nvs_result));
+    }
+    last_car_slot.store(boot_slot);
 
     ESP_UTILS_CHECK_ERROR_EXIT(storage_service_init(), "Initialize SD storage service failed");
 
@@ -201,7 +313,9 @@ extern "C" void app_main(void)
         for (int area = 0; area < bar.area.num; ++area) {
             bar.area.data[area].layout_column_start_offset = 32;
         }
-        // Keep one launcher entry for Car Display when the user returns Home.
+        // A new car closes the previous one before changing rotation or taking
+        // the SD lease. Three launcher icons fit on one page in a 2x2 grid.
+        desktop_style.core.manager.app.max_running_num = 1;
         desktop_style.display.flags.enable_app_launcher_flex_size = 0;
         desktop_style.display.app_launcher.data.main.y_start = 76;
         desktop_style.display.app_launcher.data.main.size = gui::StyleSize::RECT_W_PERCENT(
@@ -235,11 +349,10 @@ extern "C" void app_main(void)
                 "Install Car Display failed"
             );
         }
+        // Register after begin so the manager processes START first.
+        ESP_UTILS_CHECK_FALSE_EXIT(phone->registerAppEventCallback(remember_car_start, phone),
+                                   "Observe Car Display selection failed");
 
-        if (boot_splash != nullptr) {
-            lv_obj_delete(boot_splash);
-        }
-        lv_obj_invalidate(lv_display_get_screen_active(display));
     }
 
     const esp_err_t power_result = screen_power_start();
@@ -249,18 +362,16 @@ extern "C" void app_main(void)
     {
         LvLockGuard gui_guard;
         (void)car_spi_pipeline_enable(display);
+        if (boot_splash != nullptr) {
+            lv_obj_delete(boot_splash);
+        }
         // Use the same START event as a launcher tap so Brookesia owns the
         // lifecycle, navigation and portrait restoration when Home is used.
-        const systems::base::Context::AppEventData boot_app = {
-            .id = apps::CarDisplay::requestInstance()->getId(),
-            .type = systems::base::Context::AppEventType::START,
-            .data = nullptr,
-        };
-        if (phone->sendAppEvent(&boot_app) &&
-            phone->getManager().getRunningAppById(boot_app.id) != nullptr) {
-            ESP_UTILS_LOGI("Boot auto-open: Car Display started (id: %d)", boot_app.id);
+        if (open_car(phone, boot_slot)) {
+            ESP_UTILS_LOGI("Boot auto-open: Car Display started (%s)", car_apps::NAMES[boot_slot]);
         } else {
             ESP_UTILS_LOGW("Boot auto-open failed; Car Display remains available on desktop");
         }
     }
+    service_car_selection(phone, nvs_result == ESP_OK, selection_nvs, boot_slot);
 }
