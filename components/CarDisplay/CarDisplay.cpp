@@ -81,6 +81,19 @@ bool CarDisplay::allClosed()
     }
     return true;
 }
+bool CarDisplay::requestStart()
+{
+    auto *system = getSystem();
+    if (!system) return false;
+    using Context = systems::base::Context;
+    const Context::AppEventData event = {
+        .id = getId(),
+        .type = Context::AppEventType::START,
+        .data = nullptr,
+    };
+    return system->sendAppEvent(&event) && system->getManager().getActiveApp() == this;
+}
+
 CarDisplay::CarDisplay(size_t index) : App(
     systems::base::App::Config::SIMPLE_CONSTRUCTOR(car_apps::NAMES[index], &car_launcher_icon, true),
     [] { auto config = App::Config::SIMPLE_CONSTRUCTOR(nullptr, false, false);
@@ -101,7 +114,7 @@ bool CarDisplay::deinit()
 }
 bool CarDisplay::run()
 {
-    if (!_stopped.load() || _root || !init()) return false;
+    if (CarPack::installing.load() || !_stopped.load() || _root || !init()) return false;
     ESP_LOGI(TAG, "Entering SD car app; default Touch; strip landscape, tap controls, no autoplay");
     _stop.store(false); _paused.store(false); _count.store(0); _touch_trace.store(false);
     _codec_requested.store(false); _codec_running.store(false); _codec_cancel.store(false);
@@ -477,7 +490,8 @@ void CarDisplay::motionLoop()
 void CarDisplay::workerLoop()
 {
     CarPack pack(car_apps::DIRECTORIES[_material_index]);
-    esp_err_t result = pack.openPreferred(_stop);
+    // Touch and Auto play the original JPEG pack for every vehicle slot.
+    esp_err_t result = pack.open(_stop);
     _using_qoi.store(pack.qoi()); _qoi_available.store(pack.qoi());
     uint8_t *input = nullptr;
     if (result == ESP_OK) {
@@ -526,7 +540,7 @@ void CarDisplay::workerLoop()
             if(_codec_verify.load()) car_qoi_verify(cancel,this,car_apps::DIRECTORIES[_material_index]);
             else if(_codec_prepare.load()) prepared = car_qoi_prepare(cancel,this,car_apps::DIRECTORIES[_material_index]);
             else car_codec_bench(cancel,this,car_apps::DIRECTORIES[_material_index]);
-            if (pack.openPreferred(_stop) != ESP_OK) {
+            if (pack.open(_stop) != ESP_OK) {
                 _codec_running.store(false);
                 break;
             }
@@ -535,12 +549,12 @@ void CarDisplay::workerLoop()
             reader = std::make_unique<CarReadPipeline>(pack, input, FRAME_INPUT_CAPACITY); reader->start();
             storage_mode = 0;
             _codec_running.store(false);
-            if (prepared && pack.qoi()) ESP_LOGI(TAG, "QOIPREP READY");
+            if (prepared) ESP_LOGI(TAG, "QOIPREP READY");
             continue;
         }
         if (storage_mode != mode) {
             reader.reset(); clear_cache();
-            result = mode == 2 || mode == 3 || qoi_failed ? pack.open(_stop) : pack.openPreferred(_stop);
+            result = mode == 0 || mode == 2 || mode == 3 || qoi_failed ? pack.open(_stop) : pack.openPreferred(_stop);
             if(result != ESP_OK) break;
             _using_qoi.store(pack.qoi());
             _epoch.fetch_add(1); _requested.store(_latest_requested.load());
@@ -1147,9 +1161,9 @@ void CarDisplay::createControls(int width, int height)
     lv_obj_set_style_bg_color(choices, lv_color_hex(SETTINGS_MUTED), 0);
     lv_obj_set_style_bg_opa(choices, LV_OPA_COVER, 0);
     lv_obj_remove_flag(choices, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
-    const char *names[] = {LV_SYMBOL_REFRESH " Auto", "Touch"};
-    const int button_width = (card_width - 8) / 2;
-    for (int i = 0; i < 2; ++i) {
+    const char *names[] = {LV_SYMBOL_REFRESH " Auto", "Touch", "Home"};
+    const int button_width = (card_width - 8) / 3;
+    for (int i = 0; i < 3; ++i) {
         lv_obj_t *button = lv_button_create(choices);
         lv_obj_remove_style_all(button);
         lv_obj_set_size(button, button_width, 72);
@@ -1166,7 +1180,7 @@ void CarDisplay::createControls(int width, int height)
         lv_obj_center(label);
         if (i == 0) _motion_button = button;
         if (i == 1) _touch_button = button;
-        lv_obj_add_event_cb(button, modeCallback, LV_EVENT_CLICKED, this);
+        lv_obj_add_event_cb(button, i == 2 ? homeCallback : modeCallback, LV_EVENT_CLICKED, this);
     }
 }
 void CarDisplay::showControls(bool visible)
@@ -1218,6 +1232,16 @@ void CarDisplay::updateModeControls()
 void CarDisplay::dismissCallback(lv_event_t *event)
 {
     static_cast<CarDisplay *>(lv_event_get_user_data(event))->showControls(false);
+}
+void CarDisplay::homeCallback(lv_event_t *event)
+{
+    // Let LVGL finish dispatching the click before closing its screen.
+    lv_async_call([](void *data) {
+        auto *app = static_cast<CarDisplay *>(data);
+        if (app->getSystem()->getManager().getRunningAppById(app->getId()) == app) {
+            app->back();
+        }
+    }, lv_event_get_user_data(event));
 }
 void CarDisplay::brightnessCallback(lv_event_t *event)
 {

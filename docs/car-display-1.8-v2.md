@@ -1,5 +1,7 @@
 # 1.8 V2 Car Display 开发记录
 
+三车分支的入口、素材映射与操作见 [三车 Car Display](s3-multiple-car-apps.md)。以下是单车基线的开发和设备记录。
+
 2026-11-05 用户确认本项目现在使用与 `E:/project/esp32-car-display` 相同的 ESP32-S3-Touch-AMOLED-1.8 V2，并指定 `E:/project/esp32-car-display/car-material/2026-11-2` 为素材来源。当前只保留 Car Display，不从另一仓库复制源码。
 
 ## 本次改动

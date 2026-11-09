@@ -76,6 +76,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sd-app-only", action="store_true", required=True, help="Update only the app")
     parser.add_argument("--output-dir", type=Path, help="Keep this flash's independent logs and manifest here")
+    parser.add_argument("--image", type=Path, help="Application image, relative to the repository unless absolute")
     parser.add_argument("--port", required=True)
     parser.add_argument("--expected-mac", required=True, help="Target MAC from live identification")
     args = parser.parse_args()
@@ -84,7 +85,7 @@ def main():
         parser.error("Invalid target MAC")
 
     root = Path(__file__).resolve().parents[1]
-    path = root / "build-s3-app/s3_car_app.bin"
+    path = (args.image if args.image is not None else root / "build-s3-app/s3_car_app.bin").resolve()
     data = path.read_bytes()
     if not data or len(data) > APP_LIMIT:
         raise SystemExit(f"Invalid image length for {path}")

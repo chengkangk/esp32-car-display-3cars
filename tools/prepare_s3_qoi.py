@@ -35,6 +35,8 @@ def prepare_qoi(client, manifest=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default="COM4")
+    parser.add_argument("--slot", type=int, default=1, choices=range(1, 9),
+                        metavar="1..8", help="1-based Car Display app index")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--prepared", type=Path, help="Prepared JPEG pack directory for combined verification")
     parser.add_argument("--check-output", type=Path, help="Separate QOICHECK log for combined verification")
@@ -54,8 +56,7 @@ def main():
         with check_log as verification_log:
             client = Installer(args.port, log)
             try:
-                if manifest is not None:
-                    client.command("CARUSB SELECT 1", "SELECT", 1)
+                client.command(f"CARUSB SELECT {args.slot}", "SELECT", args.slot)
                 prepare_qoi(client, manifest)
                 if manifest is not None:
                     client.log = verification_log

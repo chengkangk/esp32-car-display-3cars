@@ -19,6 +19,7 @@ public:
     // Caller holds the display lock; close through the normal app lifecycle.
     static bool requestHomeForAll();
     static bool allClosed();
+    bool requestStart(); // Caller holds the display lock.
     bool materialInUse() const { return !_stopped.load(); }
     bool beginTouchTrace(); // Caller holds the LVGL lock.
     void endTouchTrace() { _touch_trace.store(false); }
@@ -55,6 +56,7 @@ private:
     static void touchCallback(lv_event_t *event);
     static void modeCallback(lv_event_t *event);
     static void dismissCallback(lv_event_t *event);
+    static void homeCallback(lv_event_t *event);
     static void brightnessCallback(lv_event_t *event);
     static void freeFrame(Frame *frame);
     struct Pending { Frame *frame = nullptr, *base = nullptr; CarDirtyRegion dirty; CarDirtyPlan plan; bool banded = false; };
