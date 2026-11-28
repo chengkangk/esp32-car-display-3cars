@@ -1,20 +1,20 @@
 {
-  "count": 3,
   "materials": [
     {
-      "name": "Benz V-Class",
-      "archive": "car-material/2026-11-8-3car/奔驰vclass染.rar",
-      "prepared": "artifacts/three-car-2026-11-08/prepared/vclass"
+      "name": "Lotus",
+      "archive": "car-material/2026-11-18-3car/路特斯重做.rar",
+      "prepared": "artifacts/2026-11-18-three-material-attempt-1/prepared/lotus"
     },
     {
-      "name": "Benz C63",
-      "archive": "car-material/2026-11-8-3car/奔驰c63.rar",
-      "prepared": "artifacts/three-car-2026-11-08/prepared/c63"
+      "name": "Mustang 1",
+      "archive": "car-material/2026-11-18-3car/野马1.rar",
+      "prepared": "artifacts/2026-11-18-three-material-attempt-1/prepared/mustang-1"
     },
     {
-      "name": "Bentley",
-      "archive": "car-material/2026-11-8-3car/宾利.rar",
-      "prepared": "artifacts/three-car-2026-11-08/prepared/bentley"
+      "name": "Mustang 2",
+      "archive": "car-material/2026-11-18-3car/野马2.rar",
+      "prepared": "artifacts/2026-11-18-three-material-attempt-1/prepared/mustang-2"
     }
-  ]
+  ],
+  "count": 3
 }
