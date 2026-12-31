@@ -1,20 +1,19 @@
 {
   "materials": [
     {
-      "name": "Lotus",
-      "archive": "car-material/2026-11-18-3car/路特斯重做.rar",
-      "prepared": "artifacts/2026-11-18-three-material-attempt-1/prepared/lotus"
+      "name": "fd2",
+      "archive": "car-material/2026-12-17-3car/fd2(2).rar",
+      "prepared": "artifacts/2026-12-22-multi-material-attempt-1/prepared/slot-01"
     },
     {
-      "name": "Mustang 1",
-      "archive": "car-material/2026-11-18-3car/野马1.rar",
-      "prepared": "artifacts/2026-11-18-three-material-attempt-1/prepared/mustang-1"
+      "name": "fk8",
+      "archive": "car-material/2026-12-17-3car/fk8.rar",
+      "prepared": "artifacts/2026-12-22-multi-material-attempt-1/prepared/slot-02"
     },
     {
-      "name": "Mustang 2",
-      "archive": "car-material/2026-11-18-3car/野马2.rar",
-      "prepared": "artifacts/2026-11-18-three-material-attempt-1/prepared/mustang-2"
+      "name": "eg8",
+      "archive": "car-material/2026-12-17-3car/eg8.rar",
+      "prepared": "artifacts/2026-12-22-multi-material-attempt-1/prepared/slot-03"
     }
-  ],
-  "count": 3
+  ]
 }

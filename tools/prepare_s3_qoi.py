@@ -35,12 +35,13 @@ def prepare_qoi(client, manifest=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default="COM4")
-    parser.add_argument("--slot", type=int, default=1, choices=range(1, 9),
-                        metavar="1..8", help="1-based Car Display app index")
+    parser.add_argument("--slot", type=int, default=1, help="1-based Car Display app index")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--prepared", type=Path, help="Prepared JPEG pack directory for combined verification")
     parser.add_argument("--check-output", type=Path, help="Separate QOICHECK log for combined verification")
     args = parser.parse_args()
+    if args.slot < 1:
+        parser.error("slot must be at least 1")
     if (args.prepared is None) != (args.check_output is None):
         parser.error("--prepared and --check-output must be used together")
     manifest = None

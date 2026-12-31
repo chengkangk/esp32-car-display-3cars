@@ -10,10 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_config(path):
     config = json.loads(path.read_text(encoding="utf-8"))
-    count = config.get("count", 1)
     materials = config["materials"]
-    if type(count) is not int or not 1 <= count <= 8 or count > len(materials):
-        raise ValueError("count must be 1..8 and have a material for each app")
+    if not isinstance(materials, list) or not materials:
+        raise ValueError("materials must contain at least one app")
+    count = config.get("count", len(materials))
+    if type(count) is not int or not 1 <= count <= len(materials):
+        raise ValueError("count must select at least one app from materials")
     selected = materials[:count]
     names = [m.get("name", f"Car Display {i + 1}") for i, m in enumerate(selected)]
     if any(not isinstance(name, str) or not name for name in names) or len(set(names)) != count:

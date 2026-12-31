@@ -3,6 +3,7 @@
 #include "CarPack.hpp"
 #include "CarDisplay.hpp"
 #include "bsp/esp-bsp.h"
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -52,9 +53,16 @@ void handle(char *line, uint8_t *bytes)
     char *command = strtok_r(line + 7, " ", &context);
     if (!command) return;
     if (!strcmp(command, "SELECT")) {
-        unsigned slot = 0; char extra = 0;
-        if (output || !context || sscanf(context, "%u %c", &slot, &extra) != 1 ||
-            slot < 1 || slot > car_apps::COUNT) { reply("ERROR", "SELECT"); return; }
+        const char *slot_text = strtok_r(nullptr, " \t", &context);
+        if (output || !slot_text || strtok_r(nullptr, " \t", &context)) {
+            reply("ERROR", "SELECT"); return;
+        }
+        const char *slot_end = slot_text + strlen(slot_text);
+        uint32_t slot = 0;
+        const auto parsed = std::from_chars(slot_text, slot_end, slot);
+        if (parsed.ec != std::errc{} || parsed.ptr != slot_end || slot < 1 || slot > car_apps::COUNT) {
+            reply("ERROR", "SELECT"); return;
+        }
         selected = slot - 1;
         const std::string directory = car_apps::DIRECTORIES[selected];
         part_path = directory + "/frames.part";

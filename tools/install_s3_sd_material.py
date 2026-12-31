@@ -61,8 +61,8 @@ def main():
     parser.add_argument("--slot", type=int, help="1-based Car Display app index (requires multi-app firmware)")
     parser.add_argument("--prepared", type=Path, help="Prepared material directory instead of active-material.json")
     args = parser.parse_args()
-    if args.slot is not None and not 1 <= args.slot <= 8:
-        parser.error("slot must be 1..8")
+    if args.slot is not None and args.slot < 1:
+        parser.error("slot must be at least 1")
     prepared = args.prepared if args.prepared is not None else load_material()["output"]
     pack = prepared / "frames.carpack"
     data = pack.read_bytes()
