@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <new>
 
 #include "bsp/esp-bsp.h"
@@ -42,8 +43,9 @@ namespace {
 
 constexpr gpio_num_t BOOT_GPIO = GPIO_NUM_0;
 constexpr char SELECTION_NAMESPACE[] = "car_display";
-constexpr char SELECTION_KEY[] = "last_slot";
-std::atomic<uint8_t> last_car_slot{0};
+constexpr char SELECTION_KEY[] = "last_slot_v2";
+constexpr char LEGACY_SELECTION_KEY[] = "last_slot";
+std::atomic<uint32_t> last_car_slot{0};
 
 // esp_lvgl_port's own ESP_LVGL_PORT_INIT_CONFIG() default of 7168 bytes is sized
 // for the plain LVGL peripheral demos.  The Brookesia phone launcher resolves a
@@ -109,7 +111,7 @@ void remember_car_start(lv_event_t *event)
     auto *phone = static_cast<Phone *>(lv_event_get_user_data(event));
     const auto *active = phone->getManager().getActiveApp();
     if (active == nullptr || active->getId() != app_event->id) return;
-    for (uint8_t slot = 0; slot < car_apps::COUNT; ++slot) {
+    for (uint32_t slot = 0; slot < car_apps::COUNT; ++slot) {
         if (active == apps::CarDisplay::requestInstance(slot)) {
             last_car_slot.store(slot);
             return;
@@ -117,7 +119,7 @@ void remember_car_start(lv_event_t *event)
     }
 }
 
-void service_car_selection(Phone *phone, bool nvs_ready, nvs_handle_t nvs, uint8_t saved_slot)
+void service_car_selection(Phone *phone, bool nvs_ready, nvs_handle_t nvs, uint32_t saved_slot)
 {
     const gpio_config_t config = {
         .pin_bit_mask = 1ULL << BOOT_GPIO,
@@ -162,10 +164,10 @@ void service_car_selection(Phone *phone, bool nvs_ready, nvs_handle_t nvs, uint8
 
         // The launcher callback only records the selection in RAM. Commit on
         // this task outside the display lock, and only when the slot changes.
-        const uint8_t selected = last_car_slot.load();
+        const uint32_t selected = last_car_slot.load();
         if (nvs_ready && (selected != saved_slot || retry_save) &&
             (!retry_save || now - save_retry_started >= pdMS_TO_TICKS(1000))) {
-            esp_err_t result = nvs_set_u8(nvs, SELECTION_KEY, selected);
+            esp_err_t result = nvs_set_u32(nvs, SELECTION_KEY, selected);
             if (result == ESP_OK) result = nvs_commit(nvs);
             retry_save = result != ESP_OK;
             if (retry_save) {
@@ -281,10 +283,16 @@ extern "C" void app_main(void)
     ESP_UTILS_CHECK_ERROR_EXIT(init_nvs(), "Initialize NVS failed");
     nvs_handle_t selection_nvs = 0;
     const esp_err_t nvs_result = nvs_open(SELECTION_NAMESPACE, NVS_READWRITE, &selection_nvs);
-    uint8_t boot_slot = 0;
+    uint32_t boot_slot = 0;
     if (nvs_result == ESP_OK) {
-        uint8_t stored_slot = 0;
-        if (nvs_get_u8(selection_nvs, SELECTION_KEY, &stored_slot) == ESP_OK && stored_slot < car_apps::COUNT) {
+        uint32_t stored_slot = 0;
+        esp_err_t result = nvs_get_u32(selection_nvs, SELECTION_KEY, &stored_slot);
+        if (result == ESP_ERR_NVS_NOT_FOUND) {
+            uint8_t legacy_slot = 0;
+            result = nvs_get_u8(selection_nvs, LEGACY_SELECTION_KEY, &legacy_slot);
+            stored_slot = legacy_slot;
+        }
+        if (result == ESP_OK && stored_slot < car_apps::COUNT) {
             boot_slot = stored_slot;
         }
     } else {
@@ -313,18 +321,30 @@ extern "C" void app_main(void)
         for (int area = 0; area < bar.area.num; ++area) {
             bar.area.data[area].layout_column_start_offset = 32;
         }
-        // A new car closes the previous one before changing rotation or taking
-        // the SD lease. Three launcher icons fit on one page in a 2x2 grid.
+        // A new car closes the previous one before changing rotation or taking the SD lease.
         desktop_style.core.manager.app.max_running_num = 1;
         desktop_style.display.flags.enable_app_launcher_flex_size = 0;
-        desktop_style.display.app_launcher.data.main.y_start = 76;
-        desktop_style.display.app_launcher.data.main.size = gui::StyleSize::RECT_W_PERCENT(
-            100, lv_display_get_vertical_resolution(display) - 76);
-        desktop_style.display.app_launcher.data.table.default_num = 1;
-        desktop_style.display.app_launcher.data.table.size = gui::StyleSize::RECT_W_PERCENT(
-            100, lv_display_get_vertical_resolution(display) - 76 - 28);
-        auto &desktop_icon = desktop_style.display.app_launcher.data.icon;
-        desktop_icon.main.size = gui::StyleSize::SQUARE(150);
+        constexpr int launcher_top = 76;
+        constexpr int launcher_bottom = 28;
+        constexpr int icon_size = 150;
+        const int table_width = lv_display_get_horizontal_resolution(display);
+        const int table_height = lv_display_get_vertical_resolution(display) - launcher_top - launcher_bottom;
+        const int columns = table_width / icon_size;
+        const int rows = table_height / icon_size;
+        ESP_UTILS_CHECK_FALSE_EXIT(columns > 0 && rows > 0, "No room for a launcher icon");
+        const size_t icons_per_page = columns * rows;
+        const size_t page_count = 1 + (car_apps::COUNT - 1) / icons_per_page;
+
+        auto &launcher_style = desktop_style.display.app_launcher.data;
+        using LauncherPageCount = decltype(launcher_style.table.default_num);
+        ESP_UTILS_CHECK_FALSE_EXIT(page_count <= std::numeric_limits<LauncherPageCount>::max(),
+                                   "Vehicle list exceeds launcher page capacity");
+        launcher_style.main.y_start = launcher_top;
+        launcher_style.main.size = gui::StyleSize::RECT_W_PERCENT(100, table_height + launcher_bottom);
+        launcher_style.table.default_num = static_cast<LauncherPageCount>(page_count);
+        launcher_style.table.size = gui::StyleSize::RECT_W_PERCENT(100, table_height);
+        auto &desktop_icon = launcher_style.icon;
+        desktop_icon.main.size = gui::StyleSize::SQUARE(icon_size);
         desktop_icon.main.layout_row_pad = 10;
         desktop_icon.image.default_size = gui::StyleSize::SQUARE(110);
         desktop_icon.image.press_size = gui::StyleSize::SQUARE(99);
@@ -334,7 +354,7 @@ extern "C" void app_main(void)
         ESP_UTILS_LOGI("Desktop status bar: height=44, side inset=32, icon size=26");
         ESP_UTILS_LOGI("Desktop: %u car apps, %u pages, image=110 text=18, bottom inset=28",
                        static_cast<unsigned>(car_apps::COUNT),
-                       static_cast<unsigned>(desktop_style.display.app_launcher.data.table.default_num));
+                       static_cast<unsigned>(page_count));
         const auto &launcher = phone->getStylesheet()->display.app_launcher.data;
         ESP_UTILS_LOGI("Desktop grid: y=%d height=%d, table=%dx%d, icon=%dx%d, columns=%d rows=%d",
                        launcher.main.y_start, launcher.main.size.height,

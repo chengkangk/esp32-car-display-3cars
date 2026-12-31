@@ -3,6 +3,6 @@
 #include <cstddef>
 namespace car_apps {
 inline constexpr size_t COUNT = 3;
-inline constexpr const char *NAMES[] = {"Benz V-Class", "Benz C63", "Bentley"};
+inline constexpr const char *NAMES[] = {"fd2", "fk8", "eg8"};
 inline constexpr const char *DIRECTORIES[] = {"/sdcard/cars", "/sdcard/cars/2", "/sdcard/cars/3"};
 }
